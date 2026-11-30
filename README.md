@@ -94,16 +94,27 @@ docker run --rm -v "$(pwd)/backend:/workspace" -v adtune-gradle-cache:/home/grad
 
 (в PowerShell вместо `$(pwd)` — `${PWD}`.)
 
-Интеграционные тесты сущностей ходят в реальную базу и включаются переменной
-`DB_TEST_URL` (без неё, как в CI, пропускаются). Предварительно поднимите базу
-и подставьте порт из `DB_PORT`:
+Интеграционные тесты ходят в PostgreSQL 18 и включаются переменной `DB_TEST_URL`.
+В CI база поднимается автоматически; отсутствие отчётов или пропуск обязательных
+интеграционных тестов считается ошибкой. Локально без `DB_TEST_URL` выполняются
+только тесты, не требующие базы.
+
+Используйте отдельную тестовую базу: миграционные сценарии дополнительно создают
+и удаляют свои временные базы. Тестовому пользователю нужна привилегия `CREATEDB`.
+Пример отдельного контейнера:
 
 ```sh
-docker compose up -d --wait db
+docker run -d --name advertising-test-db -p 127.0.0.1:5544:5432 -e POSTGRES_DB=advertising -e POSTGRES_USER=advertising -e POSTGRES_PASSWORD=integration-tests postgres:18.4-alpine
 docker run --rm -v "$(pwd)/backend:/workspace" -v adtune-gradle-cache:/home/gradle/.gradle -w /workspace \
   -e DB_TEST_URL="jdbc:postgresql://host.docker.internal:5544/advertising?stringtype=unspecified" \
+  -e DB_URL="jdbc:postgresql://host.docker.internal:5544/advertising?stringtype=unspecified" \
+  -e DB_USER=advertising -e DB_PASSWORD=integration-tests \
   gradle:8.14.3-jdk21 gradle --no-daemon test
 ```
+
+Перед тестами дождитесь готовности базы:
+`docker exec advertising-test-db pg_isready -U advertising -d advertising`.
+После тестов контейнер можно удалить: `docker rm -f advertising-test-db`.
 
 Полный запуск вместе с фронтендом — как описано выше, `docker compose up --build -d --wait`;
 бэкенд собирается из `./backend` и слушает внутренний порт `8000` за прокси фронтенда.
@@ -115,29 +126,27 @@ docker run --rm -v "$(pwd)/backend:/workspace" -v adtune-gradle-cache:/home/grad
 Пример с минимальным расходом (одна площадка, короткий лимит текста) —
 `backend/examples/demo-request-min.json`.
 
-1. Запустить только бэкенд с опубликованным портом:
+1. Запустить приложение вместе с PostgreSQL (схему обновляет backend):
 
    ```sh
-   docker run --rm -d --name backend-test -p 127.0.0.1:8009:8000 \
-     --env-file backend/.env fine-tuning-of-advertising-backend
+   docker compose up --build -d --wait
    ```
 
 2. Один запрос:
 
    ```sh
-   curl -s -X POST http://127.0.0.1:8009/api/v1/ai/demo \
+   curl -s -X POST http://127.0.0.1:8088/api/v1/ai/demo \
      -H "Content-Type: application/json; charset=utf-8" \
      --data-binary @backend/examples/demo-request-min.json
    ```
 
 3. Подтверждение: `200` и сгенерированные тексты в ответе; строка
-   `Модель … вернула результат за … мс` в `docker logs backend-test`;
+   `Модель … вернула результат за … мс` в `docker compose logs backend`.
 
-После проверки: `docker rm -f backend-test`.
 
 ## База данных
 
-[Модель данных, договорённости и пересоздание базы](infra/README.md).
+[Модель данных, миграции, резервное копирование и восстановление](infra/README.md).
 
 ## Макеты
 

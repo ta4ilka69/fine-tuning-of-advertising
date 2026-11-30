@@ -1,14 +1,79 @@
 # Инфраструктура
 
 PostgreSQL поднимается вместе с остальными сервисами через `docker compose` из корня репозитория.
-SQL-файлы из [db/](db/) выполняются по алфавиту **только при первом запуске** на пустом томе.
+Схему обновляет Flyway при запуске бэкенда. SQL-миграции находятся
+в [backend/src/main/resources/db/migration/](../backend/src/main/resources/db/migration/).
+История хранится в `flyway_schema_history`: применённые миграции не редактируются,
+для следующих изменений добавляются новые.
 
-После изменения схемы базу нужно пересоздать, данные при этом удаляются:
+Пустая база получает схему и начальные площадки. Существующая база без истории
+принимается после проверки структуры одной из поддерживаемых версий: до
+расширенного анализа фото и после него. Пользователи, сессии, объявления,
+фотографии, результаты и версии площадок сохраняются. При неизвестной или
+частично изменённой структуре запуск останавливается до принятия базы под
+управление Flyway. Такую базу нужно исследовать отдельно.
+
+SQL-файлы в [db/](db/) сохранены как снимки прежней схемы; Compose их больше
+не исполняет. Текущая схема определяется миграциями.
+
+Обычное обновление после резервного копирования:
 
 ```sh
-docker compose down -v
 docker compose up --build -d --wait
 ```
+
+Тома `db-data` и `photo-data` при обновлении сохраняются. Команда `docker compose
+down -v` удаляет оба тома и для обновления не используется.
+
+### Резервное копирование и проверка восстановления
+
+Перед первым обновлением остановите запись, оставив PostgreSQL работающим:
+
+```sh
+docker compose stop frontend backend
+docker compose up -d --wait db
+mkdir backups
+docker compose exec -T db pg_dump -U advertising -d advertising -Fc -f /tmp/advertising-before-upgrade.dump
+docker compose cp db:/tmp/advertising-before-upgrade.dump ./backups/advertising-before-upgrade.dump
+```
+
+Если каталог `backups` уже существует, повторять `mkdir` не нужно. Копирование
+готового файла через `docker compose cp` сохраняет бинарный dump и в PowerShell.
+Каталог `backups/` исключён из Git. Храните dump вместе с резервной копией тома
+`photo-data`: в базе записаны ключи файлов, сами изображения находятся в этом томе.
+
+Проверьте dump восстановлением в **отдельную пустую базу**, сохранив рабочую базу:
+
+```sh
+docker compose exec -T db createdb -U advertising advertising_restore_check
+docker compose exec -T db pg_restore -U advertising -d advertising_restore_check --exit-on-error --no-owner /tmp/advertising-before-upgrade.dump
+```
+
+Для dump с другого компьютера сначала скопируйте его обратно через
+`docker compose cp ./backups/advertising-before-upgrade.dump db:/tmp/advertising-before-upgrade.dump`.
+При повторной проверке используйте новое имя пустой базы. Для отката используйте
+предыдущую версию кода и восстановленную копию базы и файлов; историю миграций
+вручную не редактируйте.
+
+Для стандартного имени проекта том фотографий называется
+`fine-tuning-of-advertising_photo-data`. При запуске с другим именем проекта
+уточните имя через `docker volume ls`. Архивирование при остановленном backend:
+
+```sh
+docker run --rm --entrypoint tar --mount type=volume,source=fine-tuning-of-advertising_photo-data,target=/photos,readonly --mount "type=bind,source=${PWD}/backups,target=/backup" postgres:18.4-alpine -czf /backup/photos-before-upgrade.tar.gz -C /photos .
+```
+
+Проверка восстановления в новый пустой том, не связанный с рабочим приложением:
+
+```sh
+docker volume create advertising-photo-restore-check
+docker run --rm --entrypoint tar --mount type=volume,source=advertising-photo-restore-check,target=/photos --mount "type=bind,source=${PWD}/backups,target=/backup,readonly" postgres:18.4-alpine -xzf /backup/photos-before-upgrade.tar.gz -C /photos
+```
+
+Обе команды используют уже загруженный образ PostgreSQL только как утилиту `tar`.
+При повторной проверке используйте новое имя пустого тома.
+Пул соединений backend должен иметь как минимум два соединения: одно держит
+блокировку обновления, остальные нужны Flyway. По умолчанию размер пула — 10.
 
 Подключение снаружи: `postgres://advertising:advertising@127.0.0.1:5432/advertising`.
 Порт и пароль меняются переменными `DB_PORT` и `DB_PASSWORD`.
