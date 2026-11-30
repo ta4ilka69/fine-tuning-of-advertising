@@ -159,9 +159,51 @@ test('читает общий нулевой балл и сохраняет ко
   };
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ ...listingDetails(), result })));
   expect((await listings.get(listing().id)).result).toEqual({
-    score: 0, why: [reason], channels: [{ ...channel, photos: { top: [explanation] } }],
+    score: 0, why: [reason], howToImprove: ['Указать площадь'],
+    channels: [{ ...channel, photos: { top: [explanation], rest: [] } }],
   });
 });
+
+test('читает оценку площадки, чек-лист и полный план фотографий отдельно', async () => {
+  const second = { ...channel, channel: { id: '70792597-4a2a-4ddb-9d00-c2340dd8c099', name: 'ЦИАН' },
+    score: 51, scoreReason: 'Для ЦИАН', why: [{ plus: false, text: 'Не хватает площади' }, { plus: true, text: 'Есть цена' }, { plus: true, text: 'Есть адрес' }],
+    howToImprove: ['Добавить метраж'], checklistResults: [{ rule: 'Указать площадь', passed: false }],
+    photoIds: [], photos: { top: [], rest: [], excluded: [channel.photoIds[0]] } };
+  const result = { assessmentVersion: 2, channels: [{ ...channel, score: 82, why: [{ plus: true, text: 'Есть цена' }, { plus: true, text: 'Есть фото' }, { plus: false, text: 'Нет этажа' }],
+    howToImprove: ['Уточнить этаж'], checklistResults: [{ rule: 'Цена указана', passed: true }],
+    photos: { top: [{ photo_id: channel.photoIds[0], why: 'Общий вид' }], rest: [], excluded: [] } }, second] };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ ...listingDetails(), result })));
+  expect((await listings.get(listing().id)).result).toEqual(result);
+});
+
+const validV2Channel = { ...channel, score: 70, scoreReason: 'Площадка',
+  why: [{ plus: true, text: 'Причина 1' }, { plus: true, text: 'Причина 2' }, { plus: false, text: 'Причина 3' }],
+  howToImprove: ['Улучшить описание'], checklistResults: [{ rule: 'Цена указана', passed: true }],
+  photos: { top: [{ photo_id: channel.photoIds[0], why: 'Лучшее фото' }], rest: [], excluded: [] } };
+for (const [label, invalid] of [
+  ['нет балла', { ...validV2Channel, score: undefined }],
+  ['мало причин', { ...validV2Channel, why: validV2Channel.why.slice(0, 2) }],
+  ['нет рекомендаций', { ...validV2Channel, howToImprove: [] }],
+  ['нет чек-листа', { ...validV2Channel, checklistResults: undefined }],
+  ['порядок top расходится с photoIds', { ...validV2Channel, photos: { ...validV2Channel.photos, top: [{ photo_id: '70792597-4a2a-4ddb-9d00-c2340dd8c099', why: 'Фото' }] } }],
+  ['план содержит повтор', { ...validV2Channel, photos: { ...validV2Channel.photos, rest: [validV2Channel.photoIds[0]] } }],
+] as const) {
+  test(`отклоняет V2 результат с нарушением: ${label}`, async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ ...listingDetails(), result: { assessmentVersion: 2, channels: [invalid] } })));
+    await expect(listings.get(listing().id)).rejects.toMatchObject({ kind: 'invalid-response' });
+  });
+}
+
+for (const result of [
+  { assessmentVersion: 3, channels: [validV2Channel] },
+  { assessmentVersion: 2, score: 70, channels: [validV2Channel] },
+  { assessmentVersion: 2, channels: [{ ...validV2Channel, photos: { ...validV2Channel.photos, top: [] } }] },
+]) {
+  test(`отклоняет некорректный маркер V2 ${JSON.stringify(result).slice(0, 60)}`, async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ ...listingDetails(), result })));
+    await expect(listings.get(listing().id)).rejects.toMatchObject({ kind: 'invalid-response' });
+  });
+}
 
 test('некорректные дополнительные поля не скрывают тексты и порядок фото', async () => {
   const result = { score: -1, why: {}, channels: [{ ...channel, photos: { top: null } }] };
