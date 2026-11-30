@@ -16,6 +16,7 @@ REQUIRED = (
     "com.adtune.backend.photo.PhotoFlowIntegrationTest",
     "com.adtune.backend.photo.PhotoProcessingRecoveryIntegrationTest",
     "com.adtune.backend.photo.PhotoCorrectionStateIntegrationTest",
+    "com.adtune.backend.photo.PhotoCorrectionExecutionIntegrationTest",
     "com.adtune.backend.photo.FileCleanupJobIntegrationTest",
 )
 

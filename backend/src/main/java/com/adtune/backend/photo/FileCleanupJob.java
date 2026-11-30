@@ -31,7 +31,11 @@ public class FileCleanupJob {
   public void cleanup() {
     List<String> keys = jdbc.queryForList(
         """
-        SELECT file_key FROM file_cleanup ORDER BY created_at, file_key
+        SELECT c.file_key FROM file_cleanup c
+        WHERE NOT EXISTS (
+          SELECT 1 FROM photo_correction_artifact a
+          WHERE a.file_key = c.file_key AND a.state IN ('writing', 'retained')
+        ) ORDER BY c.created_at, c.file_key
         LIMIT ? FOR UPDATE SKIP LOCKED
         """, String.class, BATCH_SIZE);
     int deleted = 0;
@@ -46,6 +50,7 @@ public class FileCleanupJob {
         continue;
       }
       deleted += jdbc.update("DELETE FROM file_cleanup WHERE file_key = ?", key);
+      jdbc.update("DELETE FROM photo_correction_artifact WHERE file_key = ? AND state = 'delete_pending'", key);
     }
     if (deleted > 0) {
       log.info("Очистка хранилища: удалено {} файлов", deleted);

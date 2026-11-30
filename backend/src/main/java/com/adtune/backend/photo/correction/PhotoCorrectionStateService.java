@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 
-/** State-only correction lifecycle. Image execution and preview delivery are added later. */
+/** Transactional correction lifecycle; image I/O is handled by the execution service. */
 @Service
 public class PhotoCorrectionStateService {
   private static final String TIMEOUT_DETAIL = "Исправление не завершилось в отведённое время.";

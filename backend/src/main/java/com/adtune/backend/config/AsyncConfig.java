@@ -21,4 +21,16 @@ public class AsyncConfig {
       return thread;
     });
   }
+
+  @Bean(name = "photoCorrectionExecutor", destroyMethod = "shutdown")
+  public ExecutorService photoCorrectionExecutor() {
+    AtomicInteger counter = new AtomicInteger();
+    return new java.util.concurrent.ThreadPoolExecutor(2, 2, 0L,
+        java.util.concurrent.TimeUnit.MILLISECONDS,
+        new java.util.concurrent.ArrayBlockingQueue<>(16), runnable -> {
+          Thread thread = new Thread(runnable, "photo-correction-" + counter.incrementAndGet());
+          thread.setDaemon(true);
+          return thread;
+        }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+  }
 }

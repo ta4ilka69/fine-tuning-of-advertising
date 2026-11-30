@@ -78,7 +78,7 @@ class DatabaseMigrationIntegrationTest {
     assertThat(strings("SELECT name FROM channel ORDER BY name"))
         .containsExactlyInAnyOrder("Telegram", "Авито", "ЦИАН");
     assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-        .containsExactly("1", "2", "3", "4");
+        .containsExactly("1", "2", "3", "4", "5");
     assertPhotoAnalysisColumnsAcceptDataAndEnforcePair();
     Map<String, List<String>> data = snapshot(false);
     List<String> history = history();
@@ -138,16 +138,68 @@ class DatabaseMigrationIntegrationTest {
     migrate();
 
     assertThat(snapshot(false)).isEqualTo(before);
-    assertPhotoCorrectionStateInitialized();
+    assertThat(strings("SELECT sort_order::text || ':' || COALESCE(archive_for_id::text, 'active') "
+        + "FROM photo ORDER BY listing_id,id")).containsExactly("0:active");
     assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-        .containsExactly("1", "2", "3", "4");
+        .containsExactly("1", "2", "3", "4", "5");
     Map<String, List<String>> after = snapshot(false);
     List<String> history = history();
     migrate();
     assertThat(snapshot(false)).isEqualTo(after);
     assertThat(history()).isEqualTo(history);
     assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-        .containsExactly("1", "2", "3", "4");
+        .containsExactly("1", "2", "3", "4", "5");
+  }
+
+  @Test
+  void version4FlywayDatabaseUpgradesToVersion5WithoutChangingExistingRows() throws Exception {
+    DatabaseMigrationConfig.migrate(Flyway.configure()
+        .dataSource(databaseUrl, USER, PASSWORD)
+        .locations("classpath:db/migration")
+        .target("4")
+        .load());
+    fixture("preserved-data.sql");
+    execute("UPDATE photo SET description = 'Кухня до V5', improvement_type = 'clutter', "
+        + "edit_instruction = 'Убрать коробку до V5'");
+    execute("INSERT INTO photo_correction(id,listing_id,source_photo_id,improvement_type,instruction,status,"
+        + "created_at,deadline_at,completed_at,preview_file_key,preview_mime_type,preview_size_bytes) VALUES "
+        + "('77777777-7777-4777-8777-777777777777','55555555-5555-4555-8555-555555555555',"
+        + "'66666666-6666-4666-8666-666666666666','clutter','Убрать вазу','ready',"
+        + "'2026-11-20T10:00:00Z','2026-11-20T10:05:00Z','2026-11-20T10:01:00Z',"
+        + "'correction/old-preview.png','image/png',42)");
+    execute("UPDATE listing SET photo_correction_id='77777777-7777-4777-8777-777777777777', "
+        + "photo_correction_revision=8 WHERE id='55555555-5555-4555-8555-555555555555'");
+    Map<String, List<String>> before = snapshot(false);
+
+    migrate();
+
+    assertThat(snapshot(false)).isEqualTo(before);
+    assertThat(strings("SELECT photo_correction_id::text || ':' || photo_correction_revision::text "
+        + "FROM listing WHERE id='55555555-5555-4555-8555-555555555555'"))
+        .containsExactly("77777777-7777-4777-8777-777777777777:8");
+    assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
+        .containsExactly("1", "2", "3", "4", "5");
+    assertThat(strings("SELECT column_name FROM information_schema.columns WHERE table_schema='public' "
+        + "AND table_name='photo_correction' AND column_name='execution_started_at'"))
+        .containsExactly("execution_started_at");
+    assertThat(strings("SELECT status || ':' || instruction || ':' || preview_file_key || ':' || "
+        + "preview_mime_type || ':' || preview_size_bytes FROM photo_correction"))
+        .containsExactly("ready:Убрать вазу:correction/old-preview.png:image/png:42");
+    assertThat(strings("SELECT state FROM photo_correction_artifact WHERE file_key='correction/old-preview.png'"))
+        .containsExactly("retained");
+    assertThat(strings("SELECT photo_correction_revision::text FROM listing WHERE id="
+        + "'55555555-5555-4555-8555-555555555555'"))
+        .containsExactly("8");
+    assertThat(strings("SELECT photo_correction_id::text FROM listing WHERE id="
+        + "'55555555-5555-4555-8555-555555555555'"))
+        .containsExactly("77777777-7777-4777-8777-777777777777");
+    assertThat(strings("SELECT execution_started_at IS NULL FROM photo_correction"))
+        .containsExactly("t");
+    Map<String, List<String>> after = snapshot(false);
+    List<String> history = history();
+    migrate();
+    assertThat(snapshot(false)).isEqualTo(after);
+    assertThat(history()).isEqualTo(history);
   }
 
   @Test
@@ -233,7 +285,7 @@ class DatabaseMigrationIntegrationTest {
     assertThat(snapshot(false)).isEqualTo(after);
     assertThat(history()).isEqualTo(history);
     assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-        .containsExactly("2", "3", "4");
+        .containsExactly("2", "3", "4", "5");
   }
 
   private void assertCustomChannelStillCurrent() throws SQLException {
