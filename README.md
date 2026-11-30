@@ -116,6 +116,15 @@ docker run --rm -v "$(pwd)/backend:/workspace" -v adtune-gradle-cache:/home/grad
 `docker exec advertising-test-db pg_isready -U advertising -d advertising`.
 После тестов контейнер можно удалить: `docker rm -f advertising-test-db`.
 
+Для утилиты публикации промптов есть отдельные тесты на Python 3.10+:
+
+```sh
+python -m unittest discover -s backend/src/test/python -p 'test_*.py'
+```
+
+Они используют временные файлы и локальный тестовый HTTP-сервер. В CI эти тесты
+выполняются вместе с проверками PostgreSQL.
+
 Полный запуск вместе с фронтендом — как описано выше, `docker compose up --build -d --wait`;
 бэкенд собирается из `./backend` и слушает внутренний порт `8000` за прокси фронтенда.
 Демо-эндпоинт генерации: `POST http://localhost:8088/api/v1/ai/demo`.
