@@ -13,6 +13,8 @@ REQUIRED = (
     "com.adtune.backend.generation.GenerationFlowIntegrationTest",
     "com.adtune.backend.listing.ListingFlowIntegrationTest",
     "com.adtune.backend.photo.PhotoFlowIntegrationTest",
+    "com.adtune.backend.photo.PhotoProcessingRecoveryIntegrationTest",
+    "com.adtune.backend.photo.FileCleanupJobIntegrationTest",
 )
 
 
