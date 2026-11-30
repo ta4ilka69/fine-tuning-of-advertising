@@ -17,6 +17,7 @@ import com.adtune.backend.db.ListingStatus;
 import com.adtune.backend.db.Photo;
 import com.adtune.backend.db.PhotoRepository;
 import com.adtune.backend.listing.ListingView;
+import com.adtune.backend.listing.ListingMutationGuard;
 import com.adtune.backend.web.ApiProblem;
 import com.adtune.backend.web.FieldIssue;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -56,6 +57,7 @@ public class GenerationService {
   private final AdGenerationClient adGenerationClient;
   private final StoredResultMapper resultMapper;
   private final com.adtune.backend.photo.PhotoService photoService;
+  private final ListingMutationGuard mutations;
   private final ExecutorService executor;
   @Value("${adtune.ai-tasks.async:true}")
   private boolean async;
@@ -64,6 +66,7 @@ public class GenerationService {
       ChannelRepository channels, ChannelVersionRepository channelVersions,
       AdGenerationClient adGenerationClient, StoredResultMapper resultMapper,
       com.adtune.backend.photo.PhotoService photoService,
+      ListingMutationGuard mutations,
       @Qualifier("aiExecutor") ExecutorService executor) {
     this.listings = listings;
     this.photos = photos;
@@ -72,6 +75,7 @@ public class GenerationService {
     this.adGenerationClient = adGenerationClient;
     this.resultMapper = resultMapper;
     this.photoService = photoService;
+    this.mutations = mutations;
     this.executor = executor;
   }
 
@@ -79,7 +83,7 @@ public class GenerationService {
   @Transactional
   public ListingView start(AppUser user, UUID listingId, int expectedVersion,
       List<UUID> requestedChannelIds) {
-    Listing listing = requireEditable(user, listingId, expectedVersion);
+    Listing listing = requireEditable(user, listingId, expectedVersion, true);
     List<Channel> selected = selectChannels(requestedChannelIds);
     List<Photo> listingPhotos = photos.findByListingIdOrderByIdAsc(listingId);
     GenerationValidation.Report report = GenerationValidation.validate(listing, listingPhotos);
@@ -168,8 +172,13 @@ public class GenerationService {
   }
 
   private Listing requireEditable(AppUser user, UUID id, int expectedVersion) {
-    Listing listing = listings.findByIdAndUserId(id, user.getId())
-        .orElseThrow(() -> new ApiProblem(404, "NOT_FOUND", "Объявление не найдено."));
+    return requireEditable(user, id, expectedVersion, false);
+  }
+
+  private Listing requireEditable(AppUser user, UUID id, int expectedVersion, boolean lock) {
+    Listing listing = lock ? mutations.lockOwned(id, user.getId())
+        : listings.findByIdAndUserId(id, user.getId())
+            .orElseThrow(() -> new ApiProblem(404, "NOT_FOUND", "Объявление не найдено."));
     if (listing.getStatus() == ListingStatus.generating) {
       throw new ApiProblem(409, "LISTING_BUSY",
           "Идёт генерация. Дождитесь её завершения.", List.of(), listing.getVersion());
@@ -178,6 +187,7 @@ public class GenerationService {
       throw new ApiProblem(409, "VERSION_CONFLICT",
           "Объявление изменилось. Загрузите текущую версию.", List.of(), listing.getVersion());
     }
+    mutations.requireNoActiveCorrection(id);
     return listing;
   }
 

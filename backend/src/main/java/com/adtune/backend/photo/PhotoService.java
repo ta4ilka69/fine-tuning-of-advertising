@@ -6,6 +6,8 @@ import com.adtune.backend.db.ListingRepository;
 import com.adtune.backend.db.ListingStatus;
 import com.adtune.backend.db.Photo;
 import com.adtune.backend.db.PhotoRepository;
+import com.adtune.backend.listing.ListingMutationGuard;
+import com.adtune.backend.photo.correction.PhotoCorrectionStateService;
 import com.adtune.backend.web.ApiProblem;
 import java.io.UncheckedIOException;
 import java.time.Duration;
@@ -42,6 +44,8 @@ public class PhotoService {
 
   private final PhotoRepository photos;
   private final ListingRepository listings;
+  private final ListingMutationGuard mutations;
+  private final PhotoCorrectionStateService corrections;
   private final PhotoStorage storage;
   private final ThumbnailGenerator thumbnails;
   private final com.adtune.backend.ai.PhotoAnalysisClient analysisClient;
@@ -53,6 +57,7 @@ public class PhotoService {
   private boolean async;
 
   public PhotoService(PhotoRepository photos, ListingRepository listings,
+      ListingMutationGuard mutations, PhotoCorrectionStateService corrections,
       PhotoStorage storage, ThumbnailGenerator thumbnails,
       com.adtune.backend.ai.PhotoAnalysisClient analysisClient,
       @org.springframework.beans.factory.annotation.Qualifier("aiExecutor")
@@ -61,6 +66,8 @@ public class PhotoService {
       @Value("${photo.analysis-timeout:5m}") Duration analysisTimeout) {
     this.photos = photos;
     this.listings = listings;
+    this.mutations = mutations;
+    this.corrections = corrections;
     this.storage = storage;
     this.thumbnails = thumbnails;
     this.analysisClient = analysisClient;
@@ -90,6 +97,7 @@ public class PhotoService {
       int expectedVersion) {
     Listing listing = ownedListing(user, listingId);
     checkEditable(listing, expectedVersion);
+    mutations.requireNoActiveCorrection(listingId);
 
     if (file.content().length > MAX_SIZE_BYTES || file.content().length == 0) {
       throw new ApiProblem(413, "FILE_TOO_LARGE",
@@ -130,10 +138,12 @@ public class PhotoService {
   public int remove(AppUser user, UUID listingId, UUID photoId, int expectedVersion) {
     Listing listing = ownedListing(user, listingId);
     checkEditable(listing, expectedVersion);
+    mutations.requireNoActiveCorrection(listingId);
     Photo photo = photos.findByIdAndListingId(photoId, listingId)
         .orElseThrow(() -> new ApiProblem(404, "NOT_FOUND",
             "Объявление не найдено или фотография больше недоступна."));
     // Строку удаляем здесь, файлы — фоновая задача по file_cleanup (триггер схемы).
+    corrections.clearFailedSource(listingId, photoId);
     photos.delete(photo);
     return bumpVersion(listingId, user.getId(), expectedVersion);
   }
@@ -144,7 +154,7 @@ public class PhotoService {
 
   @Transactional(readOnly = true)
   public FileContent content(AppUser user, UUID listingId, UUID photoId, boolean thumbnail) {
-    Photo photo = photos.findByIdAndListingId(photoId, listingId)
+    Photo photo = photos.findIncludingArchivedByIdAndListingId(photoId, listingId)
         .orElseThrow(() -> new ApiProblem(404, "NOT_FOUND",
             "Объявление не найдено или фотография больше недоступна."));
     requireAccess(user, photo.getListingId());
@@ -295,7 +305,7 @@ public class PhotoService {
       throw new ApiProblem(404, "NOT_FOUND", "Объявление не найдено.");
     }
     requireAccess(user, listing.getId());
-    return listing;
+    return mutations.lockOwned(listingId, user.getId());
   }
 
   /** Фото чужого объявления — 403 (не раскрывать наличие 404'ом здесь не нужно). */

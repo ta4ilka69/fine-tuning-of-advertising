@@ -35,14 +35,17 @@ public class ListingService {
   private final ListingRepository listings;
   private final com.adtune.backend.photo.PhotoService photoService;
   private final JdbcTemplate jdbc;
+  private final ListingMutationGuard mutations;
   private final com.fasterxml.jackson.databind.ObjectMapper mapper
       = new com.fasterxml.jackson.databind.ObjectMapper();
 
   public ListingService(ListingRepository listings,
-      com.adtune.backend.photo.PhotoService photoService, JdbcTemplate jdbc) {
+      com.adtune.backend.photo.PhotoService photoService, JdbcTemplate jdbc,
+      ListingMutationGuard mutations) {
     this.listings = listings;
     this.photoService = photoService;
     this.jdbc = jdbc;
+    this.mutations = mutations;
   }
 
   public record ListingPage(List<ListingView> items, String nextCursor) {
@@ -107,8 +110,9 @@ public class ListingService {
   @Transactional
   public ListingView update(AppUser user, UUID id, JsonNode data, int expectedVersion) {
     requireObject(data);
-    Listing current = loadOwned(user, id);
+    Listing current = mutations.lockOwned(id, user.getId());
     checkEditable(current, expectedVersion);
+    mutations.requireNoActiveCorrection(id);
     int rows = listings.updateData(id, user.getId(), expectedVersion, data.toString(),
         OffsetDateTime.now());
     if (rows == 0) {
@@ -121,7 +125,9 @@ public class ListingService {
 
   @Transactional
   public void delete(AppUser user, UUID id, int expectedVersion) {
-    loadOwned(user, id);
+    Listing current = mutations.lockOwned(id, user.getId());
+    checkEditable(current, expectedVersion);
+    mutations.requireNoActiveCorrection(id);
     int rows = listings.deleteByIdAndUserIdAndVersion(id, user.getId(), expectedVersion);
     if (rows == 0) {
       checkEditable(loadOwned(user, id), expectedVersion);

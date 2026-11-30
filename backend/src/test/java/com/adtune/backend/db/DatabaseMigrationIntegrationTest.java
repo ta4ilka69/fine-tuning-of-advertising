@@ -78,7 +78,7 @@ class DatabaseMigrationIntegrationTest {
     assertThat(strings("SELECT name FROM channel ORDER BY name"))
         .containsExactlyInAnyOrder("Telegram", "Авито", "ЦИАН");
     assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-        .containsExactly("1", "2", "3");
+        .containsExactly("1", "2", "3", "4");
     assertPhotoAnalysisColumnsAcceptDataAndEnforcePair();
     Map<String, List<String>> data = snapshot(false);
     List<String> history = history();
@@ -99,6 +99,7 @@ class DatabaseMigrationIntegrationTest {
     migrate();
 
     assertThat(snapshot(true)).isEqualTo(before);
+    assertPhotoCorrectionStateInitialized();
     assertThat(strings("SELECT description FROM photo")).containsExactly((String) null);
     assertCustomChannelStillCurrent();
     assertPhotoAnalysisColumnsAcceptDataAndEnforcePair();
@@ -117,8 +118,36 @@ class DatabaseMigrationIntegrationTest {
     migrate();
 
     assertThat(snapshot(false)).isEqualTo(before);
+    assertPhotoCorrectionStateInitialized();
     assertCustomChannelStillCurrent();
     assertRestartPreservesDataAndHistory();
+  }
+
+  @Test
+  void version3FlywayDatabaseUpgradesToVersion4WithoutChangingExistingRows() throws Exception {
+    DatabaseMigrationConfig.migrate(Flyway.configure()
+        .dataSource(databaseUrl, USER, PASSWORD)
+        .locations("classpath:db/migration")
+        .target("3")
+        .load());
+    fixture("preserved-data.sql");
+    execute("UPDATE photo SET description = 'Кухня до V4', improvement_type = 'clutter', "
+        + "edit_instruction = 'Убрать коробку до V4'");
+    Map<String, List<String>> before = snapshot(false);
+
+    migrate();
+
+    assertThat(snapshot(false)).isEqualTo(before);
+    assertPhotoCorrectionStateInitialized();
+    assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
+        .containsExactly("1", "2", "3", "4");
+    Map<String, List<String>> after = snapshot(false);
+    List<String> history = history();
+    migrate();
+    assertThat(snapshot(false)).isEqualTo(after);
+    assertThat(history()).isEqualTo(history);
+    assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
+        .containsExactly("1", "2", "3", "4");
   }
 
   @Test
@@ -138,6 +167,7 @@ class DatabaseMigrationIntegrationTest {
     }
 
     assertThat(snapshot(true)).isEqualTo(before);
+    assertPhotoCorrectionStateInitialized();
     assertRestartPreservesDataAndHistory();
   }
 
@@ -203,7 +233,7 @@ class DatabaseMigrationIntegrationTest {
     assertThat(snapshot(false)).isEqualTo(after);
     assertThat(history()).isEqualTo(history);
     assertThat(strings("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-        .containsExactly("2", "3");
+        .containsExactly("2", "3", "4");
   }
 
   private void assertCustomChannelStillCurrent() throws SQLException {
@@ -236,13 +266,25 @@ class DatabaseMigrationIntegrationTest {
     Map<String, List<String>> data = new LinkedHashMap<>();
     for (String table : DATA_TABLES) {
       String json = "to_jsonb(t)";
-      if (omitNewPhotoFields && table.equals("photo")) {
-        json += " - 'description' - 'improvement_type' - 'edit_instruction'";
+      if (table.equals("photo")) {
+        json += " - 'sort_order' - 'archive_for_id'";
+        if (omitNewPhotoFields) json += " - 'description' - 'improvement_type' - 'edit_instruction'";
+      }
+      if (table.equals("listing")) {
+        json += " - 'photo_correction_id' - 'photo_correction_revision'";
       }
       data.put(table, strings("SELECT (" + json + ")::text FROM public.\"" + table
           + "\" t ORDER BY (" + json + ")::text"));
     }
     return data;
+  }
+
+  private void assertPhotoCorrectionStateInitialized() throws SQLException {
+    assertThat(strings("SELECT COALESCE(photo_correction_id::text, 'null') || ':' || photo_correction_revision::text "
+        + "FROM listing ORDER BY id")).containsExactly("null:0");
+    assertThat(strings("SELECT sort_order::text || ':' || COALESCE(archive_for_id::text, 'active') "
+        + "FROM photo ORDER BY listing_id,id")).containsExactly("0:active");
+    assertThat(strings("SELECT count(*)::text FROM photo_correction")).containsExactly("0");
   }
 
   private List<String> history() throws SQLException {

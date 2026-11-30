@@ -38,6 +38,8 @@ photo:
   dir: ${PHOTO_DIR:photos}
   # Includes queue wait and the analysis itself; survives application restarts.
   analysis-timeout: ${PHOTO_ANALYSIS_TIMEOUT:5m}
+  # Internal correction state budget; public execution is not enabled yet.
+  correction-timeout: ${PHOTO_CORRECTION_TIMEOUT:5m}
 
 adtune:
   # false — фоновые AI-задачи выполняются в потоке запроса (для тестов).

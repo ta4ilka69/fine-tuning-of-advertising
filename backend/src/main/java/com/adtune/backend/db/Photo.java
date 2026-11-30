@@ -3,13 +3,15 @@ package com.adtune.backend.db;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.ReadOnlyProperty;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.domain.Persistable;
 import org.springframework.data.relational.core.mapping.Table;
 
 /**
- * Фотография объявления. Порядок фото — порядок загрузки, то есть по id
- * (UUID v7 растёт со временем). Оценку нейросеть ставит при загрузке;
+ * Фотография объявления. Порядок активных фото хранится в sort_order;
+ * архивная фотография ссылается на её замену через archive_for_id. Оценку
+ * нейросеть ставит при загрузке;
  * до её завершения статус processing.
  */
 @Table("photo")
@@ -23,6 +25,10 @@ public class Photo implements Persistable<UUID> {
   @Id
   private UUID id;
   private UUID listingId;
+  @ReadOnlyProperty
+  private Integer sortOrder;
+  @ReadOnlyProperty
+  private UUID archiveForId;
   private String s3Key;
   private String thumbnailS3Key;
   private String fileName;
@@ -69,6 +75,14 @@ public class Photo implements Persistable<UUID> {
 
   public UUID getListingId() {
     return listingId;
+  }
+
+  public Integer getSortOrder() {
+    return sortOrder;
+  }
+
+  public UUID getArchiveForId() {
+    return archiveForId;
   }
 
   public String getS3Key() {
