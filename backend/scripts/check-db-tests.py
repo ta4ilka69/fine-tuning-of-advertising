@@ -8,6 +8,7 @@ REPORTS = Path(__file__).resolve().parents[1] / "build/test-results/test"
 REQUIRED = (
     "com.adtune.backend.AdTuneBackendApplicationTests",
     "com.adtune.backend.auth.AuthFlowIntegrationTest",
+    "com.adtune.backend.channel.ChannelPromptPublicationIntegrationTest",
     "com.adtune.backend.db.DatabaseMigrationIntegrationTest",
     "com.adtune.backend.db.DbEntitiesIntegrationTest",
     "com.adtune.backend.generation.GenerationFlowIntegrationTest",

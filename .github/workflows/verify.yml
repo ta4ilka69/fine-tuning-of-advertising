@@ -111,6 +111,8 @@ jobs:
             gradle:8.14.3-jdk21 gradle --no-daemon test
       - name: Проверить выполнение интеграционных тестов PostgreSQL
         run: python3 backend/scripts/check-db-tests.py
+      - name: Проверить безопасную публикацию промптов
+        run: python3 -m unittest discover -s backend/src/test/python -p 'test_*.py'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
