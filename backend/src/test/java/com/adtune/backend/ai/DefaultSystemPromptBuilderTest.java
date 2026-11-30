@@ -16,9 +16,12 @@ class DefaultSystemPromptBuilderTest {
     String prompt = builder.buildSystemPrompt();
     assertThat(prompt)
         .contains("маркетолог по недвижимости")
-        .contains("придумывай: не упоминай")
+        .contains("Ничего не придумывай")
         .contains("английские слова и машинные значения")
-        .contains("сколько требует инструкция площадки")
+        .contains("ровно один заголовок, без альтернатив")
+        .contains("не хватает исходных данных, отметь false")
+        .contains("Не переноси сведения из фото в заголовок и текст")
+        .doesNotContain("и факты из «photos»", "2–3 варианта", "сколько требует инструкция площадки")
         .contains("0–100")
         .contains("не менее трёх причин")
         .contains("how_to_improve")
@@ -52,6 +55,12 @@ class DefaultSystemPromptBuilderTest {
         .doesNotContain("\"price\"")
         .doesNotContain("\"roomsCount\"")
         .doesNotContain("\"type\" : \"sale\"");
+    assertThat(prompt.indexOf("Фотографии (только выбор порядка и оценка снимков;"))
+        .isLessThan(prompt.indexOf("Площадки ("));
+    assertThat(prompt.indexOf("Площадки ("))
+        .isLessThan(prompt.indexOf("Дополнительные указания агента"));
+    assertThat(prompt.indexOf("Дополнительные указания агента"))
+        .isLessThan(prompt.indexOf("Параметры объекта:"));
   }
 
   @Test
@@ -62,5 +71,7 @@ class DefaultSystemPromptBuilderTest {
     assertThat(builder.buildUserPrompt(request))
         .doesNotContain("Дополнительные указания агента")
         .contains("Площадки");
+    String prompt = builder.buildUserPrompt(request);
+    assertThat(prompt.indexOf("Площадки (")).isLessThan(prompt.indexOf("Параметры объекта:"));
   }
 }
