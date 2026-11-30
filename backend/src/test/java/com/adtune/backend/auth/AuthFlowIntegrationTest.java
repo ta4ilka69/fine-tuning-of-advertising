@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Полный сценарий сессий против реальной базы: register → me → login → logout.
- * Включается переменной DB_TEST_URL, в CI пропускается.
+ * Включается переменной DB_TEST_URL; CI предоставляет отдельную тестовую БД.
  */
 @SpringBootTest(properties = "spring.datasource.url=${DB_TEST_URL}")
 @AutoConfigureMockMvc

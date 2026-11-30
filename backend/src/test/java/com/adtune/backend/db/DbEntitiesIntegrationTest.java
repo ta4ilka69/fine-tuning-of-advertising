@@ -15,10 +15,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Проверка сущностей и репозиториев против реальной схемы из infra/db.
- * Запускается только при заданном DB_TEST_URL (см. README: поднять db в compose
- * и передать jdbc:postgresql://host.docker.internal:5544/advertising?...).
- * В CI без базы тест отключается сам.
+ * Проверка сущностей и репозиториев против реального PostgreSQL и миграций.
+ * Запускается при заданном DB_TEST_URL; CI предоставляет отдельную тестовую БД.
  */
 @SpringBootTest(properties = "spring.datasource.url=${DB_TEST_URL}")
 @EnabledIfEnvironmentVariable(named = "DB_TEST_URL", matches = ".+")

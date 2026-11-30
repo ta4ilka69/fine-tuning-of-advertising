@@ -36,7 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Полный цикл генерации с подменённой моделью (реальный OpenAI не зовётся):
  * загрузка фото с анализом → валидация → запуск → результат в формате фронта.
- * Включается переменной DB_TEST_URL, в CI пропускается.
+ * Включается переменной DB_TEST_URL; CI предоставляет отдельную тестовую БД.
  */
 @SpringBootTest(properties = {
     "spring.datasource.url=${DB_TEST_URL}",

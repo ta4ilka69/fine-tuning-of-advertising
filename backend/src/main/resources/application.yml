@@ -13,7 +13,7 @@ spring:
       max-file-size: 16MB
       max-request-size: 17MB
   datasource:
-    # Схема создаётся SQL из infra/db при первом старте тома postgres (compose).
+    # Схемой и начальными данными управляет Flyway при старте backend.
     # stringtype=unspecified: строки уходят без типа, и PostgreSQL сам приводит их
     # к enum- и jsonb-колонкам схемы.
     url: ${DB_URL:jdbc:postgresql://db:5432/advertising?stringtype=unspecified}
@@ -22,6 +22,11 @@ spring:
     hikari:
       connection-timeout: 5000
       maximum-pool-size: 10
+  flyway:
+    default-schema: public
+    schemas: public
+    baseline-on-migrate: false
+    clean-disabled: true
 
 # Каталог хранилища фотографий (в compose — том /photos).
 photo:
