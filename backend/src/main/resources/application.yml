@@ -27,10 +27,17 @@ spring:
     schemas: public
     baseline-on-migrate: false
     clean-disabled: true
+  task:
+    scheduling:
+      # Cleanup may wait for file I/O; deadline sweeps must still run.
+      pool:
+        size: 2
 
 # Каталог хранилища фотографий (в compose — том /photos).
 photo:
   dir: ${PHOTO_DIR:photos}
+  # Includes queue wait and the analysis itself; survives application restarts.
+  analysis-timeout: ${PHOTO_ANALYSIS_TIMEOUT:5m}
 
 adtune:
   # false — фоновые AI-задачи выполняются в потоке запроса (для тестов).

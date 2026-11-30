@@ -7,16 +7,20 @@ import com.adtune.backend.db.ListingStatus;
 import com.adtune.backend.db.Photo;
 import com.adtune.backend.db.PhotoRepository;
 import com.adtune.backend.web.ApiProblem;
-import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Фотографии объявления: загрузка с мгновенным превью, удаление, выдача
@@ -31,6 +35,10 @@ public class PhotoService {
   /** Лимиты из требований: до 20 фото, до 15 МБ, JPG/PNG. */
   static final int MAX_PHOTOS = 20;
   static final int MAX_SIZE_BYTES = 15_000_000;
+  static final String ANALYSIS_FAILED =
+      "Не удалось оценить фотографию. Удалите её и загрузите заново.";
+  static final String ANALYSIS_TIMEOUT =
+      "Время оценки фотографии истекло. Удалите её и загрузите заново.";
 
   private final PhotoRepository photos;
   private final ListingRepository listings;
@@ -38,6 +46,9 @@ public class PhotoService {
   private final ThumbnailGenerator thumbnails;
   private final com.adtune.backend.ai.PhotoAnalysisClient analysisClient;
   private final java.util.concurrent.ExecutorService executor;
+  private final long analysisTimeoutMillis;
+  private final TransactionTemplate withoutTransaction;
+  private final TransactionTemplate separateTransaction;
   @org.springframework.beans.factory.annotation.Value("${adtune.ai-tasks.async:true}")
   private boolean async;
 
@@ -45,13 +56,23 @@ public class PhotoService {
       PhotoStorage storage, ThumbnailGenerator thumbnails,
       com.adtune.backend.ai.PhotoAnalysisClient analysisClient,
       @org.springframework.beans.factory.annotation.Qualifier("aiExecutor")
-      java.util.concurrent.ExecutorService executor) {
+      java.util.concurrent.ExecutorService executor,
+      PlatformTransactionManager transactionManager,
+      @Value("${photo.analysis-timeout:5m}") Duration analysisTimeout) {
     this.photos = photos;
     this.listings = listings;
     this.storage = storage;
     this.thumbnails = thumbnails;
     this.analysisClient = analysisClient;
     this.executor = executor;
+    this.analysisTimeoutMillis = analysisTimeout.toMillis();
+    if (analysisTimeoutMillis <= 0) {
+      throw new IllegalArgumentException("photo.analysis-timeout must be at least 1ms.");
+    }
+    this.withoutTransaction = new TransactionTemplate(transactionManager);
+    withoutTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+    this.separateTransaction = new TransactionTemplate(transactionManager);
+    separateTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
 
   public record MutationResult(int version, PhotoView photo) {
@@ -143,18 +164,11 @@ public class PhotoService {
 
   /** Оценка нейросетью сразу после загрузки, независимо от генерации. */
   private void submitAnalysis(UUID photoId) {
-    Runnable task = () -> {
-      try {
-        analyze(photoId);
-      } catch (Exception e) {
-        log.error("Анализ фото {} упал с неожиданной ошибкой", photoId, e);
-      }
-    };
-    submitAfterCommit(task);
+    submitAfterCommit(photoId, () -> analyze(photoId));
   }
 
   /** Асинхронная задача должна видеть данные после коммита транзакции загрузки. */
-  private void submitAfterCommit(Runnable task) {
+  private void submitAfterCommit(UUID photoId, Runnable task) {
     if (!async) {
       task.run();
       return;
@@ -165,40 +179,85 @@ public class PhotoService {
           .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
             @Override
             public void afterCommit() {
-              executor.submit(task);
+              // The old transaction's resources may still be bound here;
+              // rejection must persist in a separate committed transaction.
+              submit(photoId, task, true);
             }
           });
     } else {
+      submit(photoId, task, false);
+    }
+  }
+
+  private void submit(UUID photoId, Runnable task, boolean afterCommit) {
+    try {
       executor.submit(task);
+    } catch (RuntimeException e) {
+      log.error("Не удалось поставить анализ фото {} в очередь", photoId, e);
+      failSafely(photoId, ANALYSIS_FAILED, afterCommit);
+    }
+  }
+
+  /** Any task lost on restart expires using the original upload timestamp. */
+  @Scheduled(fixedDelay = 5_000, initialDelay = 5_000)
+  @Transactional
+  public void sweepExpired() {
+    int failed = photos.failExpiredAnalyses(analysisTimeoutMillis, ANALYSIS_TIMEOUT);
+    if (failed > 0) {
+      log.warn("Сброшено зависших анализов фотографий: {}", failed);
     }
   }
 
   void analyze(UUID photoId) {
-    Photo photo = photos.findById(photoId).orElse(null);
-    if (photo == null || photo.getStatus() != com.adtune.backend.db.PhotoStatus.processing) {
-      return;
-    }
     try {
-      var result = analysisClient.analyze(storage.load(photo.getS3Key()), photo.getMimeType());
+      // Fetch before suspending a caller transaction: synchronous test uploads
+      // can still contain the uncommitted photo, while network/file I/O must
+      // not run inside that transaction.
+      Photo photo = photos.findProcessingWithinBudget(photoId, analysisTimeoutMillis).orElse(null);
+      if (photo == null) {
+        failSafely(photoId, ANALYSIS_TIMEOUT, false);
+        return;
+      }
+      var result = withoutTransaction.execute(ignored ->
+          analysisClient.analyze(storage.load(photo.getS3Key()), photo.getMimeType()));
       var quality = switch (result.quality()) {
         case 1 -> com.adtune.backend.db.PhotoQuality.unfit;
         case 2 -> com.adtune.backend.db.PhotoQuality.needs_fix;
         default -> com.adtune.backend.db.PhotoQuality.good;
       };
       var improvement = firstApplicable(result.improvements());
-      photo.markReady(photo.getThumbnailS3Key(), quality,
+      int updated = photos.completeAnalysis(photoId, quality,
           result.qualityReason(), result.scene(), result.description(),
           improvement == null ? null : improvement.type(),
-          improvement == null ? null : improvement.instruction());
-      log.info("Фото {} проанализировано: quality={}, scene={}, improvement={}",
-          photoId, quality, result.scene(),
-          improvement == null ? "нет" : improvement.type());
-    } catch (com.adtune.backend.ai.AiClientException e) {
-      log.error("Анализ фото {} не удался: {}", photoId, e.getMessage());
-      photo.markFailed("Не удалось оценить фотографию. Удалите её и загрузите заново.");
+          improvement == null ? null : improvement.instruction(), analysisTimeoutMillis);
+      if (updated > 0) {
+        log.info("Фото {} проанализировано: quality={}, scene={}, improvement={}",
+            photoId, quality, result.scene(),
+            improvement == null ? "нет" : improvement.type());
+      } else {
+        // Completion may have crossed the deadline before the sweep ran.
+        failSafely(photoId, ANALYSIS_TIMEOUT, false);
+        log.info("Результат анализа фото {} больше не актуален", photoId);
+      }
+    } catch (RuntimeException e) {
+      log.error("Анализ фото {} не удался", photoId, e);
+      failSafely(photoId, ANALYSIS_FAILED, false);
     }
-    photo.markPersisted();
-    photos.save(photo);
+  }
+
+  private void failSafely(UUID photoId, String error, boolean newTransaction) {
+    Runnable fail = () -> photos.failAnalysis(photoId, error, ANALYSIS_TIMEOUT, analysisTimeoutMillis);
+    try {
+      if (newTransaction) {
+        separateTransaction.executeWithoutResult(ignored -> fail.run());
+      } else {
+        fail.run();
+      }
+    } catch (RuntimeException e) {
+      // A database outage must not turn an already committed upload into a 500.
+      // The durable created_at deadline lets the sweep recover it later.
+      log.error("Не удалось сохранить ошибку анализа фото {}; восстановит тайм-аут", photoId, e);
+    }
   }
 
   /** Применимое улучшение: среди can_improve берём первое по порядку енама. */

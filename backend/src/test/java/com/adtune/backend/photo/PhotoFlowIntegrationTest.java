@@ -55,6 +55,9 @@ class PhotoFlowIntegrationTest {
   @org.springframework.test.context.bean.override.mockito.MockitoBean
   private com.adtune.backend.ai.PhotoAnalysisClient analysisClient;
 
+  @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+  private PhotoStorage storage;
+
   private String cookie;
 
   private String register() throws Exception {
@@ -88,6 +91,34 @@ class PhotoFlowIntegrationTest {
             "Светлая гостиная с диваном и панорамным окном, свет из окна справа",
             java.util.List.of(new com.adtune.backend.ai.PhotoAnalysisClient.PhotoAnalysis.Improvement(
                 "clutter", true, "Убрать пустую бутылку на журнальном столике"))));
+  }
+
+  @Test
+  void synchronousUncommittedUploadCanFinishWithoutHoldingTransactionDuringIo() throws Exception {
+    org.mockito.Mockito.doAnswer(call -> {
+      org.assertj.core.api.Assertions.assertThat(
+          org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+          .isFalse();
+      return call.callRealMethod();
+    }).when(storage).load(org.mockito.ArgumentMatchers.anyString());
+    org.mockito.Mockito.when(analysisClient.analyze(org.mockito.ArgumentMatchers.any(),
+        org.mockito.ArgumentMatchers.anyString())).thenAnswer(call -> {
+          org.assertj.core.api.Assertions.assertThat(
+              org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+              .isFalse();
+          return new com.adtune.backend.ai.PhotoAnalysisClient.PhotoAnalysis(
+              3, "Чётко", "Кухня", "Кухня с окном", java.util.List.of());
+        });
+    String session = register();
+    String listingId = createListing(session);
+
+    mockMvc.perform(multipart("/v1/listings/{id}/photos", listingId)
+            .file(new MockMultipartFile("file", "sync.png", "image/png", PNG))
+            .param("expectedVersion", "1")
+            .cookie(new Cookie("session", session)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.photo.status").value("ready"))
+        .andExpect(jsonPath("$.photo.description").value("Кухня с окном"));
   }
 
   @Test
