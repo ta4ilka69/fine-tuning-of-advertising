@@ -36,7 +36,7 @@ public class PhotoService {
 
   /** Лимиты из требований: до 20 фото, до 15 МБ, JPG/PNG. */
   static final int MAX_PHOTOS = 20;
-  static final int MAX_SIZE_BYTES = 15_000_000;
+  public static final int MAX_SIZE_BYTES = 15_000_000;
   static final String ANALYSIS_FAILED =
       "Не удалось оценить фотографию. Удалите её и загрузите заново.";
   static final String ANALYSIS_TIMEOUT =
@@ -175,6 +175,11 @@ public class PhotoService {
   /** Оценка нейросетью сразу после загрузки, независимо от генерации. */
   private void submitAnalysis(UUID photoId) {
     submitAfterCommit(photoId, () -> analyze(photoId));
+  }
+
+  /** Schedule analysis after a caller has committed a replacement photo row. */
+  public void analyzeCommitted(UUID photoId) {
+    submitAnalysis(photoId);
   }
 
   /** Асинхронная задача должна видеть данные после коммита транзакции загрузки. */

@@ -30,7 +30,20 @@ public record ListingView(
     Map<String, Object> generationError,
     List<?> photos,
     String createdAt,
-    String updatedAt) {
+    String updatedAt,
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    Long photoCorrectionRevision,
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    com.adtune.backend.photo.correction.PhotoCorrectionView photoCorrection) {
+
+  @com.fasterxml.jackson.annotation.JsonAnyGetter
+  public Map<String, Object> correctionFields() {
+    if (photoCorrectionRevision == null) return Map.of();
+    var fields = new java.util.LinkedHashMap<String, Object>();
+    fields.put("photoCorrectionRevision", photoCorrectionRevision);
+    fields.put("photoCorrection", photoCorrection);
+    return fields;
+  }
 
   public static ListingView of(Listing listing, List<PhotoView> photos) {
     ListingView view = ofFields(listing.getId(), listing.getVersion(), listing.getStatus(),
@@ -38,7 +51,8 @@ public record ListingView(
         listing.getCreatedAt(), listing.getUpdatedAt());
     return new ListingView(view.id, view.version, view.status, view.address, view.dealType,
         view.objectType, view.price, view.hasResult, view.isApartments, view.data, view.result,
-        view.generationError, photos, view.createdAt, view.updatedAt);
+        view.generationError, photos, view.createdAt, view.updatedAt,
+        view.photoCorrectionRevision, view.photoCorrection);
   }
 
   /** Маппинг полей строки SQL без загрузки сущности (страница списка). */
@@ -65,7 +79,20 @@ public record ListingView(
             : null,
         List.of(),
         createdAt.toString(),
-        updatedAt.toString());
+        updatedAt.toString(), null, null);
+  }
+
+  public ListingView withPhotoCorrection(Long revision,
+      com.adtune.backend.photo.correction.PhotoCorrectionView correction) {
+    return new ListingView(id, version, status, address, dealType, objectType, price,
+        hasResult, isApartments, data, result, generationError, photos, createdAt, updatedAt,
+        revision, correction);
+  }
+
+  public ListingView withPhotos(List<?> updatedPhotos) {
+    return new ListingView(id, version, status, address, dealType, objectType, price,
+        hasResult, isApartments, data, result, generationError, updatedPhotos, createdAt, updatedAt,
+        photoCorrectionRevision, photoCorrection);
   }
 
   private static String textOrNull(JsonNode node) {

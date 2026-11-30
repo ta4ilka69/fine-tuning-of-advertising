@@ -86,10 +86,19 @@ public class PhotoCorrectionStateService {
 
   @Transactional
   public void discard(UUID listingId, UUID userId, UUID correctionId, int expectedVersion) {
+    discard(listingId, userId, correctionId, null, expectedVersion);
+  }
+
+  @Transactional
+  public void discard(UUID listingId, UUID userId, UUID correctionId, UUID photoId, int expectedVersion) {
     Listing listing = guard.lockOwned(listingId, userId);
     checkEditable(listing, expectedVersion);
     UUID currentId = currentId(listingId);
     if (!correctionId.equals(currentId)) changed();
+    if (photoId != null && corrections.findByIdAndListingId(correctionId, listingId)
+        .filter(c -> photoId.equals(c.getSourcePhotoId())).isEmpty()) {
+      throw new ApiProblem(404, "NOT_FOUND", "Объявление или исправление не найдены.");
+    }
     jdbc.update("""
         INSERT INTO file_cleanup (file_key)
         SELECT preview_file_key FROM photo_correction

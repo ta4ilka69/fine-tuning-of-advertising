@@ -58,6 +58,7 @@ public class GenerationService {
   private final StoredResultMapper resultMapper;
   private final com.adtune.backend.photo.PhotoService photoService;
   private final ListingMutationGuard mutations;
+  private final com.adtune.backend.photo.correction.PhotoCorrectionListingAssembler correctionViews;
   private final ExecutorService executor;
   @Value("${adtune.ai-tasks.async:true}")
   private boolean async;
@@ -67,6 +68,7 @@ public class GenerationService {
       AdGenerationClient adGenerationClient, StoredResultMapper resultMapper,
       com.adtune.backend.photo.PhotoService photoService,
       ListingMutationGuard mutations,
+      com.adtune.backend.photo.correction.PhotoCorrectionListingAssembler correctionViews,
       @Qualifier("aiExecutor") ExecutorService executor) {
     this.listings = listings;
     this.photos = photos;
@@ -76,6 +78,7 @@ public class GenerationService {
     this.resultMapper = resultMapper;
     this.photoService = photoService;
     this.mutations = mutations;
+    this.correctionViews = correctionViews;
     this.executor = executor;
   }
 
@@ -122,8 +125,8 @@ public class GenerationService {
     } else {
       executor.submit(run);
     }
-    return ListingView.of(listings.findById(listingId).orElseThrow(),
-        photoService.viewsOf(listingId));
+    return correctionViews.withCorrection(ListingView.of(listings.findById(listingId).orElseThrow(),
+        photoService.viewsOf(listingId)));
   }
 
   /** Восстановление после перезапуска: генерации старше бюджета сбрасываются. */

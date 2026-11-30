@@ -65,10 +65,10 @@ public class PhotoCorrectionExecutionService {
   @Transactional
   public PhotoCorrection start(UUID listingId, UUID userId, UUID sourcePhotoId,
       PhotoCorrectionStateService.StartCommand command) {
+    PhotoCorrection correction = state.start(listingId, userId, sourcePhotoId, command);
     if (!client.isConfigured()) {
       throw new ApiProblem(503, "PHOTO_CORRECTION_UNAVAILABLE", "Исправление фотографий временно недоступно.");
     }
-    PhotoCorrection correction = state.start(listingId, userId, sourcePhotoId, command);
     enqueueAfterCommit(correction.getId());
     return correction;
   }
