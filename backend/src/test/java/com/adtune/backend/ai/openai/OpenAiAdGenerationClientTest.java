@@ -99,18 +99,18 @@ class OpenAiAdGenerationClientTest {
   void sendsStructuredRequestAndParsesResult() throws Exception {
     String modelContent = """
         {
-          "score": 78,
-          "why": [
-            {"plus": true, "text": "Подробно описано расположение"},
-            {"plus": true, "text": "Есть фото всех комнат"},
-            {"plus": false, "text": "Нет фото санузла"}
-          ],
-          "how_to_improve": ["Добавьте фото санузла"],
           "channels": [
             {
               "channel_id": "avito",
               "titles": ["Двушка 54 м² в кирпичном доме", "Квартира у метро"],
               "text": "Продаётся двухкомнатная квартира…",
+              "score": 74,
+              "why": [
+                {"plus": true, "text": "Указана площадь"},
+                {"plus": true, "text": "Есть описание дома"},
+                {"plus": false, "text": "Нет фото санузла"}
+              ],
+              "how_to_improve": ["Добавьте фото санузла"],
               "checklist": [true, true, true, true, true],
               "photos": {
                 "top": [{"photo_id": "1", "why": "Самая светлая комната"}],
@@ -130,18 +130,18 @@ class OpenAiAdGenerationClientTest {
         .andExpect(jsonPath("$.messages[1].role").value("user"))
         .andExpect(jsonPath("$.response_format.type").value("json_schema"))
         .andExpect(jsonPath("$.response_format.json_schema.strict").value(true))
-        .andExpect(jsonPath("$.response_format.json_schema.schema.required[0]").value("score"))
+        .andExpect(jsonPath("$.response_format.json_schema.schema.required[0]").value("channels"))
         .andRespond(withSuccess(chatResponseWithContent(modelContent), MediaType.APPLICATION_JSON));
 
     AdGenerationResult result = client.generate(sampleRequest());
 
-    assertThat(result.score()).isEqualTo(78);
-    assertThat(result.why()).hasSize(3);
-    assertThat(result.why().get(2).plus()).isFalse();
-    assertThat(result.howToImprove()).containsExactly("Добавьте фото санузла");
+    assertThat(result.channels()).hasSize(1);
     assertThat(result.channels()).hasSize(1);
     AdGenerationResult.ChannelOutcome outcome = result.channels().get(0);
     assertThat(outcome.channelId()).isEqualTo("avito");
+    assertThat(outcome.score()).isEqualTo(74);
+    assertThat(outcome.why()).hasSize(3);
+    assertThat(outcome.howToImprove()).containsExactly("Добавьте фото санузла");
     assertThat(outcome.titles()).hasSize(2);
     assertThat(outcome.checklist()).hasSize(5);
     assertThat(outcome.photos().top()).extracting(AdGenerationResult.TopPhoto::photoId)
@@ -236,6 +236,9 @@ class OpenAiAdGenerationClientTest {
     var schema = response.path("json_schema").path("schema");
     assertThat(schema.path("additionalProperties").asBoolean()).isFalse();
     var outcome = schema.path("properties").path("channels").path("items");
+    assertThat(schema.path("required")).extracting(node -> node.asText()).containsExactly("channels");
+    assertThat(outcome.path("required")).extracting(node -> node.asText())
+        .contains("score", "why", "how_to_improve", "checklist");
     assertThat(outcome.path("properties").path("titles").path("type").asText()).isEqualTo("array");
     assertThat(outcome.path("properties").path("photos").path("required"))
         .extracting(node -> node.asText()).containsExactly("top", "rest", "excluded");
@@ -309,21 +312,45 @@ class OpenAiAdGenerationClientTest {
     server.verify();
   }
 
+  @Test
+  void rejectsMissingOrCoercedChannelAssessmentScalars() throws Exception {
+    List<String> invalidBodies = List.of(
+        minimalResultJson().replace("\"score\": 50,", "\"score\": \"50\","),
+        minimalResultJson().replace("\"score\": 50,", "\"score\": 50.7,"),
+        minimalResultJson().replace("\"score\": 50,", ""),
+        minimalResultJson().replace("\"plus\": true", "\"plus\": \"true\""),
+        minimalResultJson().replace("\"plus\": true", "\"plus\": null"),
+        minimalResultJson().replace("\"plus\": true,", ""),
+        minimalResultJson().replace("\"checklist\": [true]", "\"checklist\": [\"true\"]"),
+        minimalResultJson().replace("\"checklist\": [true]", "\"checklist\": [1]"),
+        minimalResultJson().replace("\"how_to_improve\": [\"совет\"]", "\"how_to_improve\": [1]"));
+    for (int i = 0; i < invalidBodies.size(); i++) {
+      server.expect(requestTo(BASE_URL + "/chat/completions"))
+          .andRespond(withSuccess(chatResponseWithContent(invalidBodies.get(i)), MediaType.APPLICATION_JSON));
+    }
+    for (String invalidBody : invalidBodies) {
+      assertThatThrownBy(() -> client.generate(sampleRequest()))
+          .as("invalid model assessment: %s", invalidBody)
+          .isInstanceOf(AiClientException.class);
+    }
+    server.verify();
+  }
+
   private String minimalResultJson() {
     return """
         {
-          "score": 50,
-          "why": [
-            {"plus": true, "text": "причина 1"},
-            {"plus": true, "text": "причина 2"},
-            {"plus": false, "text": "причина 3"}
-          ],
-          "how_to_improve": ["совет"],
           "channels": [
             {
               "channel_id": "avito",
               "titles": ["Заголовок"],
               "text": "Текст",
+              "score": 50,
+              "why": [
+                {"plus": true, "text": "причина 1"},
+                {"plus": true, "text": "причина 2"},
+                {"plus": false, "text": "причина 3"}
+              ],
+              "how_to_improve": ["совет"],
               "checklist": [true],
               "photos": {"top": [], "rest": [], "excluded": []}
             }

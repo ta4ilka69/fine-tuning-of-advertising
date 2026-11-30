@@ -48,34 +48,29 @@ public class OpenAiAdGenerationClient implements AdGenerationClient {
       {
         "type": "object",
         "additionalProperties": false,
-        "required": ["score", "why", "how_to_improve", "channels"],
+        "required": ["channels"],
         "properties": {
-          "score": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "why": {
-            "type": "array",
-            "minItems": 3,
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["plus", "text"],
-              "properties": {
-                "plus": { "type": "boolean" },
-                "text": { "type": "string" }
-              }
-            }
-          },
-          "how_to_improve": { "type": "array", "minItems": 1, "items": { "type": "string" } },
           "channels": {
             "type": "array",
             "minItems": 1,
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["channel_id", "titles", "text", "checklist", "photos"],
+              "required": ["channel_id", "titles", "text", "score", "why", "how_to_improve", "checklist", "photos"],
               "properties": {
                 "channel_id": { "type": "string" },
                 "titles": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "string" } },
                 "text": { "type": "string" },
+                "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+                "why": {
+                  "type": "array", "minItems": 3,
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["plus", "text"],
+                    "properties": { "plus": { "type": "boolean" }, "text": { "type": "string" } }
+                  }
+                },
+                "how_to_improve": { "type": "array", "minItems": 1, "items": { "type": "string" } },
                 "checklist": { "type": "array", "items": { "type": "boolean" } },
                 "photos": {
                   "type": "object",
@@ -203,11 +198,11 @@ public class OpenAiAdGenerationClient implements AdGenerationClient {
     ChatResponse response = callModel(chatRequest);
     String content = extractContent(response);
     AdGenerationResult result = parseResult(content);
-    log.info("Модель {} (reasoning={}) вернула результат за {} мс: score={}, площадок={}, {}",
+    log.info("Модель {} (reasoning={}) вернула результат за {} мс: площадок={}, {}",
         model.model(),
         model.reasoningEffort() == null ? "default" : model.reasoningEffort(),
         (System.nanoTime() - startedAt) / 1_000_000,
-        result.score(), result.channels().size(),
+        result.channels().size(),
         usageSummary(response.usage()));
     return result;
   }
@@ -276,6 +271,8 @@ public class OpenAiAdGenerationClient implements AdGenerationClient {
 
   private AdGenerationResult parseResult(String content) {
     try {
+      JsonNode raw = jsonMapper.readTree(content);
+      validateAssessmentTypes(raw);
       return jsonMapper.readValue(content, AdGenerationResult.class);
     } catch (JsonProcessingException e) {
       log.error("Содержимое модели не разобрать как JSON результата: {}. Содержимое: {}",
@@ -283,6 +280,50 @@ public class OpenAiAdGenerationClient implements AdGenerationClient {
       throw new AiClientException(AiClientException.BAD_RESPONSE,
           "Модель вернула ответ, который не удалось разобрать как JSON результата: "
               + e.getOriginalMessage(), e);
+    }
+  }
+
+  /** Reject Jackson's permissive scalar coercions for assessment fields. */
+  private static void validateAssessmentTypes(JsonNode root) throws JsonProcessingException {
+    JsonNode channels = root == null ? null : root.get("channels");
+    if (channels == null || !channels.isArray() || channels.isEmpty()) {
+      throw new JsonProcessingException("channels must be a non-empty array") {};
+    }
+    for (JsonNode channel : channels) {
+      JsonNode score = channel.path("score");
+      if (!score.isIntegralNumber() || !score.canConvertToInt()
+          || score.intValue() < 0 || score.intValue() > 100) {
+        throw new JsonProcessingException("channel score must be an integer from 0 to 100") {};
+      }
+      JsonNode why = channel.path("why");
+      if (!why.isArray() || why.size() < 3) {
+        throw new JsonProcessingException("channel why must contain at least three reasons") {};
+      }
+      for (JsonNode reason : why) {
+        JsonNode reasonText = reason.path("text");
+        if (!reason.path("plus").isBoolean() || !reasonText.isTextual()
+            || reasonText.textValue().isBlank()) {
+          throw new JsonProcessingException("reason plus and text must have valid JSON types") {};
+        }
+      }
+      JsonNode advice = channel.path("how_to_improve");
+      if (!advice.isArray() || advice.isEmpty()) {
+        throw new JsonProcessingException("how_to_improve must be a non-empty array") {};
+      }
+      for (JsonNode item : advice) {
+        if (!item.isTextual() || item.textValue().isBlank()) {
+          throw new JsonProcessingException("how_to_improve items must be non-blank strings") {};
+        }
+      }
+      JsonNode checklist = channel.path("checklist");
+      if (!checklist.isArray()) {
+        throw new JsonProcessingException("checklist must be an array") {};
+      }
+      for (JsonNode passed : checklist) {
+        if (!passed.isBoolean()) {
+          throw new JsonProcessingException("checklist values must be booleans") {};
+        }
+      }
     }
   }
 

@@ -12,6 +12,7 @@ REQUIRED = (
     "com.adtune.backend.db.DatabaseMigrationIntegrationTest",
     "com.adtune.backend.db.DbEntitiesIntegrationTest",
     "com.adtune.backend.generation.GenerationFlowIntegrationTest",
+    "com.adtune.backend.generation.ChannelRecommendationsIntegrationTest",
     "com.adtune.backend.listing.ListingFlowIntegrationTest",
     "com.adtune.backend.photo.PhotoFlowIntegrationTest",
     "com.adtune.backend.photo.PhotoProcessingRecoveryIntegrationTest",

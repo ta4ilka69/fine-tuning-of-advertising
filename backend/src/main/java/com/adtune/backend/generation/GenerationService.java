@@ -160,7 +160,8 @@ public class GenerationService {
       fail(task, ListingRepository.GENERATION_TIMEOUT);
       return;
     }
-    log.info("Генерация объявления {} завершена: score={}", task.listingId(), result.score());
+    log.info("Генерация объявления {} завершена: каналов={}",
+        task.listingId(), result.channels().size());
   }
 
   private void fail(GenerationTask task, String message) {

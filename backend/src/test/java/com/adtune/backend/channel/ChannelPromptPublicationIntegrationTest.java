@@ -147,11 +147,13 @@ class ChannelPromptPublicationIntegrationTest {
       AdGenerationRequest request = call.getArgument(0);
       captured.set(request);
       var selected = request.channels().getFirst();
-      return new AdGenerationResult(83,
-          List.of(new AdGenerationResult.Reason(true, "Есть параметры"),
-              new AdGenerationResult.Reason(true, "Есть фотографии"), new AdGenerationResult.Reason(false, "Нужно уточнение")),
-          List.of("Добавить сведения"), List.of(new AdGenerationResult.ChannelOutcome(selected.channelId(),
-              List.of("Студия 25 м²"), "Описание объекта.", List.of(true),
+      return new AdGenerationResult(0, List.of(), List.of(),
+          List.of(new AdGenerationResult.ChannelOutcome(selected.channelId(),
+              List.of("Студия 25 м²"), "Описание объекта.", 83,
+              List.of(new AdGenerationResult.Reason(true, "Есть параметры"),
+                  new AdGenerationResult.Reason(true, "Есть фотографии"),
+                  new AdGenerationResult.Reason(false, "Нужно уточнение")),
+              List.of("Добавить сведения"), List.of(true),
               new AdGenerationResult.PhotoPlan(List.of(new AdGenerationResult.TopPhoto(
                   request.photos().getFirst().photoId(), "Общий план")), List.of(), List.of()))));
     });

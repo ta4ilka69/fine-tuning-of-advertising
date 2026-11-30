@@ -16,11 +16,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Результат модели → JSON для listing.result. Обязательные поля — формат
- * фронтенда (frontend/src/shared/api/types.ts GenerationResult): каналы с
- * channelVersionId, channel{id,name}, title, text, score, scoreReason,
- * photoIds (≤3). Дополнительно сохраняем общий score, причины, советы,
- * все заголовки и план фото — фронтенд лишние поля игнорирует.
+ * Преобразует ответ модели в JSON {@code listing.result}. Новые записи имеют
+ * корневой {@code assessmentVersion: 2}; оценка, причины, советы и результаты
+ * чек-листа хранятся для каждой площадки отдельно. План фотографий сохраняет
+ * top, rest и excluded с проверенными идентификаторами; {@code photoIds}
+ * повторяет рекомендованные top-фото для совместимости.
  */
 @Component
 public class StoredResultMapper {
@@ -37,19 +37,24 @@ public class StoredResultMapper {
       Set<String> allowedPhotoIds) {
     boolean strict = allowedPhotoIds != null;
     Set<String> seen = new HashSet<>();
-    if (strict && (ai.score() < 0 || ai.score() > 100 || channels.isEmpty())) {
+    if (strict && channels.isEmpty()) {
       throw invalidResult();
     }
     ObjectNode root = mapper.createObjectNode();
-    root.put("score", ai.score());
-    ArrayNode why = root.putArray("why");
-    ai.why().forEach(reason -> {
-      ObjectNode node = why.addObject();
-      node.put("plus", reason.plus());
-      node.put("text", reason.text());
-    });
-    ArrayNode improve = root.putArray("howToImprove");
-    ai.howToImprove().forEach(improve::add);
+    if (strict) {
+      root.put("assessmentVersion", 2);
+    }
+    if (!strict) {
+      root.put("score", ai.score());
+      ArrayNode why = root.putArray("why");
+      ai.why().forEach(reason -> {
+        ObjectNode node = why.addObject();
+        node.put("plus", reason.plus());
+        node.put("text", reason.text());
+      });
+      ArrayNode improve = root.putArray("howToImprove");
+      ai.howToImprove().forEach(improve::add);
+    }
 
     ArrayNode channelNodes = root.putArray("channels");
     for (AdGenerationResult.ChannelOutcome outcome : ai.channels()) {
@@ -63,7 +68,15 @@ public class StoredResultMapper {
       }
       if (strict) {
         if (!seen.add(outcome.channelId()) || outcome.titles().isEmpty()
-            || outcome.titles().size() > 3) {
+            || outcome.titles().size() > 3 || outcome.score() == null
+            || outcome.score() < 0 || outcome.score() > 100
+            || outcome.why().size() < 3 || outcome.howToImprove().isEmpty()
+            || outcome.why().stream().anyMatch(reason -> reason.text() == null
+                || reason.text().isBlank() || reason.plus() == null)
+            || outcome.howToImprove().stream().anyMatch(advice -> advice == null
+                || advice.isBlank())
+            || outcome.checklist().stream().anyMatch(passed -> passed == null)
+            || outcome.checklist().size() != snapshot.checklist().size()) {
           throw invalidResult();
         }
       }
@@ -81,15 +94,22 @@ public class StoredResultMapper {
       ArrayNode titles = node.putArray("titles");
       boundedTitles.forEach(titles::add);
       node.put("text", strict ? bounded(outcome.text(), snapshot.textLimit()) : outcome.text());
-      // Общая оценка объявления, пока модель не даёт отдельную по каждой площадке.
-      node.put("score", ai.score());
-      node.put("scoreReason", ai.why().stream().map(AdGenerationResult.Reason::text)
+      node.put("score", outcome.score());
+      node.put("scoreReason", outcome.why().stream().map(AdGenerationResult.Reason::text)
           .filter(reason -> reason != null && !reason.isBlank()).findFirst()
           .orElse("Результат готов"));
+      node.set("why", mapper.valueToTree(outcome.why()));
+      node.set("howToImprove", mapper.valueToTree(outcome.howToImprove()));
       ArrayNode photoIds = node.putArray("photoIds");
       photoPlan.top().stream().limit(3)
           .forEach(top -> photoIds.add(top.photoId()));
       node.set("checklist", mapper.valueToTree(outcome.checklist()));
+      ArrayNode checklistResults = node.putArray("checklistResults");
+      for (int i = 0; i < Math.min(snapshot.checklist().size(), outcome.checklist().size()); i++) {
+        ObjectNode item = checklistResults.addObject();
+        item.put("rule", snapshot.checklist().get(i));
+        item.put("passed", outcome.checklist().get(i));
+      }
       node.set("photos", mapper.valueToTree(photoPlan));
     }
     if (strict && !seen.equals(channels.keySet())) {
@@ -146,17 +166,26 @@ public class StoredResultMapper {
 
   /** Снимок площадки на момент запуска генерации. */
   public record ChannelSnapshot(String versionId, String channelId, String channelName,
-      String instruction, Integer titleLimit, Integer textLimit) {
+      String instruction, Integer titleLimit, Integer textLimit, List<String> checklist) {
+
+    public ChannelSnapshot {
+      checklist = checklist == null ? List.of() : List.copyOf(checklist);
+    }
 
     public ChannelSnapshot(String versionId, String channelId, String channelName,
         String instruction) {
-      this(versionId, channelId, channelName, instruction, null, null);
+      this(versionId, channelId, channelName, instruction, null, null, List.of());
+    }
+
+    public ChannelSnapshot(String versionId, String channelId, String channelName,
+        String instruction, Integer titleLimit, Integer textLimit) {
+      this(versionId, channelId, channelName, instruction, titleLimit, textLimit, List.of());
     }
 
     public static ChannelSnapshot of(Channel channel, ChannelVersion version) {
       return new ChannelSnapshot(version.getId().toString(), channel.getId().toString(),
           channel.getName(), version.getInstruction(), version.getTitleLimit(),
-          version.getTextLimit());
+          version.getTextLimit(), version.getChecklist());
     }
   }
 }
