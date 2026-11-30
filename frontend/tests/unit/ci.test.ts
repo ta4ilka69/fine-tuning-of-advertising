@@ -51,12 +51,16 @@ describe('выбор проверок', () => {
     expect(selectChecks([file])).toMatchObject({ frontend: true, compose: true });
   });
 
-  test.each(['compose.yaml', 'compose.override.yml', 'docker-compose.yml', '.env.example', '.dockerignore', 'infra/db/001_schema.sql'])('%s запускает только Compose', (file) => {
+  test.each(['compose.yaml', 'compose.override.yml', 'docker-compose.yml', '.env.example', '.dockerignore'])('%s запускает только Compose', (file) => {
     expect(selectChecks([file])).toEqual({ frontend: false, backend: false, workflow: false, compose: true });
   });
 
-  test.each(['backend/build.gradle.kts', 'backend/Dockerfile', 'backend/src/main/java/App.java'])('%s запускает Compose и тесты бэкенда', (file) => {
+  test.each(['backend/build.gradle.kts', 'backend/Dockerfile', 'backend/src/main/java/App.java', 'infra/db/001_schema.sql'])('%s запускает Compose и тесты бэкенда', (file) => {
     expect(selectChecks([file])).toEqual({ frontend: false, backend: true, workflow: false, compose: true });
+  });
+
+  test.each(['.github/workflows/verify.yml', '.github/actions/setup/action.yml'])('%s запускает также PostgreSQL-проверки', (file) => {
+    expect(selectChecks([file])).toMatchObject({ backend: true });
   });
 
   test('отдельный workflow бекенда требует только actionlint', () => {
@@ -79,7 +83,7 @@ describe('выбор проверок', () => {
     { files: ['frontend/package-lock.json'], expected: { frontend: true, backend: false, workflow: false, compose: true } },
     { files: ['compose.yaml'], expected: { frontend: false, backend: false, workflow: false, compose: true } },
     { files: ['frontend/src/page.tsx', 'backend/src/App.java'], expected: { frontend: true, backend: true, workflow: false, compose: true } },
-    { files: ['.github/workflows/verify.yml'], expected: { frontend: true, backend: false, workflow: true, compose: true } },
+    { files: ['.github/workflows/verify.yml'], expected: { frontend: true, backend: true, workflow: true, compose: true } },
   ])('PR $files получает нужные проверки и успешный итог', ({ files, expected }) => {
     const repo = repository();
     for (const file of files) repo.write(file, 'changed');
