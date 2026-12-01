@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from './login-fixture';
+import type { startSessionServer } from './session-server';
 import { listingDetails } from '../fixtures/listings';
 import { analysis, correctableListing, correctionId, correctedPhotoId, correctionsPath, failed, processing, ready, sourcePhoto } from '../fixtures/photo-corrections';
 
@@ -302,43 +303,61 @@ test('ответ 404 от ручки исправления сохраняет �
   await expect(page.getByText('Результат устарел')).toHaveCount(0);
 });
 
-for (const width of [390, 1440]) {
-  test(`сравнение фото на ширине ${width} px @visual @capture`, async ({ page, loginServer, browserName }, testInfo) => {
-    const detail = correctableListing();
-    detail.photoCorrection = ready();
-    loginServer.controls.detail = detail;
-    await mockCorrections(page, detail);
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(`${loginServer.url}/app/listings/${id}`);
-    const comparison = panel(page);
-    await expect(comparison.getByRole('button', { name: 'Применить исправление' })).toBeEnabled();
-    await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
-    const capture = async (target: Locator, name: string) => {
-      await page.evaluate(() => document.fonts.ready);
-      await page.mouse.move(0, 0);
-      if (browserName === 'chromium') await expect(target).toHaveScreenshot(name);
-      else {
-        const path = testInfo.outputPath(name);
-        await target.screenshot({ path, animations: 'disabled', scale: 'css' });
-        await testInfo.attach(name, { path, contentType: 'image/png' });
-      }
-    };
-    await capture(comparison, `photo-correction-comparison-${width}.png`);
-    if (width === 390) expect((await new AxeBuilder({ page }).include('[aria-labelledby="photo-correction-heading"]').analyze()).violations).toEqual([]);
-
-    if (width === 1440) {
-      detail.photoCorrection = null;
-      await page.reload();
-      const card = page.getByRole('list', { name: 'Загруженные фотографии' }).getByRole('listitem');
-      await card.getByText('Детали анализа').click();
-      await expect(card.getByText(analysis.editInstruction)).toBeVisible();
-      await expect.poll(() => card.getByRole('img').evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-      await capture(card, 'photo-analysis-details.png');
-
-      detail.photoCorrection = processing();
-      await page.reload();
-      await expect(comparison.getByText('Исправляем фотографию')).toBeVisible();
-      await capture(comparison, 'photo-correction-processing.png');
+async function photoCorrectionComparisonScenario(
+  page: Page,
+  loginServer: Awaited<ReturnType<typeof startSessionServer>>,
+  width: number,
+  browserName: string,
+  testInfo: TestInfo,
+  capture: boolean,
+) {
+  const detail = correctableListing();
+  detail.photoCorrection = ready();
+  loginServer.controls.detail = detail;
+  await mockCorrections(page, detail);
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto(`${loginServer.url}/app/listings/${id}`);
+  const comparison = panel(page);
+  await expect(comparison.getByRole('button', { name: 'Применить исправление' })).toBeEnabled();
+  await expect(comparison.getByRole('img')).toHaveCount(2);
+  await expect.poll(() => comparison.getByRole('img').evaluateAll((images) =>
+    images.filter((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0).length)).toBe(2);
+  await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
+  const takeCapture = async (target: Locator, name: string) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.mouse.move(0, 0);
+    if (browserName === 'chromium') await expect(target).toHaveScreenshot(name);
+    else {
+      const path = testInfo.outputPath(name);
+      await target.screenshot({ path, animations: 'disabled', scale: 'css' });
+      await testInfo.attach(name, { path, contentType: 'image/png' });
     }
+  };
+  if (capture) await takeCapture(comparison, `photo-correction-comparison-${width}.png`);
+  if (width === 390) expect((await new AxeBuilder({ page }).include('[aria-labelledby="photo-correction-heading"]').analyze()).violations).toEqual([]);
+
+  if (width === 1440) {
+    detail.photoCorrection = null;
+    await page.reload();
+    const card = page.getByRole('list', { name: 'Загруженные фотографии' }).getByRole('listitem');
+    await card.getByText('Детали анализа').click();
+    await expect(card.getByText(analysis.editInstruction)).toBeVisible();
+    await expect.poll(() => card.getByRole('img').evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    if (capture) await takeCapture(card, 'photo-analysis-details.png');
+
+    detail.photoCorrection = processing();
+    await page.reload();
+    await expect(comparison.getByText('Исправляем фотографию')).toBeVisible();
+    await expect(comparison.getByRole('button', { name: 'Отменить исправление' })).toBeVisible();
+    if (capture) await takeCapture(comparison, 'photo-correction-processing.png');
+  }
+}
+
+for (const width of [390, 1440]) {
+  test(`сравнение фото работает на ширине ${width} px`, async ({ page, loginServer, browserName }, testInfo) => {
+    await photoCorrectionComparisonScenario(page, loginServer, width, browserName, testInfo, false);
+  });
+  test(`эталон сравнения фото на ширине ${width} px @visual @capture`, async ({ page, loginServer, browserName }, testInfo) => {
+    await photoCorrectionComparisonScenario(page, loginServer, width, browserName, testInfo, true);
   });
 }

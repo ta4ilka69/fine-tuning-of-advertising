@@ -56,32 +56,78 @@ function parseGenerationResult(value: unknown): GenerationResult {
   if (!isRecord(value) || !Array.isArray(value.channels) || value.channels.length < 1) {
     throw new TypeError('Некорректный результат генерации');
   }
+  if (value.assessmentVersion !== undefined && value.assessmentVersion !== 2) throw new TypeError('Некорректный результат генерации');
+  if (value.assessmentVersion === 2 && ('score' in value || 'why' in value || 'howToImprove' in value)) {
+    throw new TypeError('Некорректный результат генерации');
+  }
+  if (value.assessmentVersion === 2 && value.channels.some((channel: unknown) => !isRecord(channel)
+    || !isRecord(channel.photos) || !Array.isArray(channel.photos.top) || !Array.isArray(channel.photos.rest)
+    || !Array.isArray(channel.photos.excluded) || !channel.photos.rest.every(isUUID)
+    || !channel.photos.excluded.every(isUUID)
+    || !channel.photos.top.every((photo: unknown) => isRecord(photo) && isUUID(photo.photo_id) && hasText(photo.why))
+    || !Array.isArray(channel.photoIds) || channel.photos.top.length !== channel.photoIds.length
+    || channel.photos.top.some((photo: unknown, index: number) => !isRecord(photo)
+      || (photo.photo_id as string).toLowerCase() !== ((channel.photoIds as unknown[])[index] as string | undefined)?.toLowerCase()))) {
+    throw new TypeError('Некорректный результат генерации');
+  }
   const channelIds = new Set<string>();
   const channels = value.channels.map((channel: unknown): ChannelResult => {
     if (!isRecord(channel) || !isUUID(channel.channelVersionId)
       || !isRecord(channel.channel) || !isUUID(channel.channel.id) || !hasText(channel.channel.name)
       || channelIds.has(channel.channel.id) || !hasText(channel.title) || !hasText(channel.text)
-      || !isScore(channel.score)
-      || !hasText(channel.scoreReason) || !Array.isArray(channel.photoIds) || channel.photoIds.length > 3
+      || !isScore(channel.score) || !hasText(channel.scoreReason)
+      || (channel.why !== undefined && (!Array.isArray(channel.why)
+        || !channel.why.every((item: unknown) => isRecord(item) && typeof item.plus === 'boolean' && hasText(item.text))))
+      || (channel.howToImprove !== undefined && (!Array.isArray(channel.howToImprove) || !channel.howToImprove.every(hasText)))
+      || (channel.checklistResults !== undefined && (!Array.isArray(channel.checklistResults)
+        || !channel.checklistResults.every((item: unknown) => isRecord(item) && hasText(item.rule) && typeof item.passed === 'boolean')))
+      || !Array.isArray(channel.photoIds) || channel.photoIds.length > 3
       || !channel.photoIds.every(isUUID) || new Set(channel.photoIds).size !== channel.photoIds.length) {
       throw new TypeError('Некорректный результат генерации');
     }
     channelIds.add(channel.channel.id);
-    const { channelVersionId, title, text, score, scoreReason, photoIds, photos } = channel;
-    const top = isRecord(photos) && Array.isArray(photos.top) ? photos.top.filter(
+    const { channelVersionId, title, text, score, scoreReason, why: channelWhy, howToImprove, checklistResults, photoIds, photos } = channel;
+    const uniquePhotoIds = photoIds.filter((id: string, index: number, ids: string[]) =>
+      ids.findIndex((other) => other.toLowerCase() === id.toLowerCase()) === index);
+    const rawTop = isRecord(photos) && Array.isArray(photos.top) ? photos.top.filter(
       (photo: unknown): photo is NonNullable<ChannelResult['photos']>['top'][number] =>
         isRecord(photo) && isUUID(photo.photo_id) && hasText(photo.why),
     ).map(({ photo_id, why }) => ({ photo_id, why })) : undefined;
+    const top = rawTop && uniquePhotoIds.map((id: string) => rawTop.find((photo) => photo.photo_id.toLowerCase() === id.toLowerCase())
+      ?? { photo_id: id, why: '' });
+    const rest = isRecord(photos) && Array.isArray(photos.rest)
+      ? photos.rest.flatMap((id: unknown) => isUUID(id) ? [id] : isRecord(id) && isUUID(id.photo_id) ? [id.photo_id] : [])
+      : undefined;
+    const excluded = isRecord(photos) && Array.isArray(photos.excluded) ? photos.excluded.filter(isUUID) : undefined;
     return {
       channelVersionId, channel: { id: channel.channel.id, name: channel.channel.name },
-      title, text, score, scoreReason, photoIds, photos: top && { top },
+      title, text, score: score as number, scoreReason: scoreReason as string,
+      ...(Array.isArray(channelWhy) && { why: channelWhy.filter(
+        (item: unknown): item is { plus: boolean; text: string } => isRecord(item) && typeof item.plus === 'boolean' && hasText(item.text),
+      ) }),
+      ...(Array.isArray(howToImprove) && { howToImprove: howToImprove.filter(hasText) }),
+      ...(Array.isArray(checklistResults) && { checklistResults: checklistResults.filter(
+        (item: unknown): item is { rule: string; passed: boolean } => isRecord(item) && hasText(item.rule) && typeof item.passed === 'boolean',
+      ) }), photoIds: uniquePhotoIds,
+      ...((top || rest || excluded) && { photos: { top: top ?? [], ...(rest && { rest }), ...(excluded && { excluded }) } }),
     };
   });
   const why = Array.isArray(value.why) ? value.why.filter(
     (reason: unknown): reason is NonNullable<GenerationResult['why']>[number] =>
       isRecord(reason) && typeof reason.plus === 'boolean' && hasText(reason.text),
   ).map(({ plus, text }) => ({ plus, text })) : undefined;
-  return { channels, score: isScore(value.score) ? value.score : undefined, why };
+  if (value.assessmentVersion === 2 && channels.some((channel) => !isScore(channel.score)
+    || !channel.why || channel.why.length < 3 || !channel.howToImprove?.length || !channel.checklistResults
+    || !channel.photos || !channel.photos.rest || !channel.photos.excluded
+    || channel.photos.top.length !== channel.photoIds.length
+    || channel.photos.top.some((photo, index) => photo.photo_id.toLowerCase() !== channel.photoIds[index]?.toLowerCase())
+    || new Set([...channel.photoIds, ...channel.photos.rest, ...channel.photos.excluded].map((id) => id.toLowerCase())).size
+      !== channel.photoIds.length + channel.photos.rest.length + channel.photos.excluded.length)) {
+    throw new TypeError('Некорректный результат генерации');
+  }
+  return { channels, ...(value.assessmentVersion === 2 && { assessmentVersion: 2 }),
+    ...(Array.isArray(value.howToImprove) && { howToImprove: value.howToImprove.filter(hasText) }),
+    score: isScore(value.score) ? value.score : undefined, why };
 }
 
 function dataField(block: Record<string, unknown> | undefined, key: string) {

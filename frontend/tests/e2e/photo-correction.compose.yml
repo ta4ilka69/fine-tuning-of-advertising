@@ -1,0 +1,70 @@
+services:
+  db:
+    image: postgres:18.4-alpine
+    environment:
+      POSTGRES_DB: advertising
+      POSTGRES_USER: advertising
+      POSTGRES_PASSWORD: isolated-test-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U advertising -d advertising"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - database:/var/lib/postgresql
+
+  fake-ai:
+    image: node:24-alpine
+    command: ["node", "/fixtures/photo-correction-fake-ai.mjs"]
+    volumes:
+      - ../fixtures/photo-correction-fake-ai.mjs:/fixtures/photo-correction-fake-ai.mjs:ro
+      - ../fixtures/living-room-corrected.jpg:/fixtures/living-room-corrected.jpg:ro
+
+  backend:
+    build:
+      context: ../../../backend
+    depends_on:
+      db:
+        condition: service_healthy
+      fake-ai:
+        condition: service_started
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/advertising?stringtype=unspecified
+      DB_USER: advertising
+      DB_PASSWORD: isolated-test-only
+      PHOTO_DIR: /photos
+      PHOTO_CORRECTION_BASE_URL: http://fake-ai:8080/v1
+      PHOTO_CORRECTION_API_KEY: fake-test-key
+      PHOTO_CORRECTION_MODEL: fake-image-model
+      OPENAI_BASE_URL: http://fake-ai:8080/v1
+      OPENAI_API_KEY: fake-test-key
+      OPENAI_PHOTO_MODEL: fake-photo-model
+      OPENAI_GENERATION_MODEL: fake-generation-model
+      APP_TRUSTED_ORIGINS: http://127.0.0.1:18088,http://localhost:18088
+      AI_TASKS_ASYNC: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8000/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
+    volumes:
+      - photos:/photos
+
+  frontend:
+    build:
+      context: ../../../frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18088:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  database:
+  photos:

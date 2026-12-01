@@ -16,6 +16,10 @@ public interface ListingRepository extends CrudRepository<Listing, UUID> {
 
   Optional<Listing> findByIdAndUserId(UUID id, UUID userId);
 
+  /** Serializes content mutations and correction transitions on the same parent row. */
+  @Query("SELECT * FROM listing WHERE id = :id AND user_id = :userId FOR UPDATE")
+  Optional<Listing> findOwnedForUpdate(UUID id, UUID userId);
+
   /**
    * Правка данных: растит версию, сбрасывает в draft (старый результат сохраняется).
    * Возвращает 0 строк при чужом объявлении, устаревшей версии или во время генерации.

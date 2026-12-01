@@ -114,6 +114,28 @@ test('контракт допускает пустые пояснения в с�
   expect(validate(result), ajv.errorsText(validate.errors)).toBe(true);
 });
 
+test('новый формат требует отдельные рекомендации и сохраняет совместимость старого', () => {
+  const validate = validator({ $ref: '#/components/schemas/GenerationResult' });
+  const channel = {
+    ...generationResult.channels[0]!,
+    why: [{ plus: true, text: 'Указана цена' }, { plus: true, text: 'Есть фото' }, { plus: false, text: 'Нет этажа' }],
+    howToImprove: ['Уточнить этаж'], checklistResults: [{ rule: 'Указан этаж', passed: false }],
+    photoIds: [], photos: { top: [], rest: [], excluded: [] },
+  };
+  const result = { assessmentVersion: 2, channels: [channel] };
+  expect(validate(result), ajv.errorsText(validate.errors)).toBe(true);
+  for (const field of ['why', 'howToImprove', 'checklistResults', 'photos'] as const) {
+    const incomplete: Record<string, unknown> = { ...channel };
+    delete incomplete[field];
+    expect(validate({ ...result, channels: [incomplete] })).toBe(false);
+  }
+  expect(validate({ ...result, channels: [{ ...channel, why: [] }] })).toBe(false);
+  expect(validate({ ...result, channels: [{ ...channel, photos: { top: [] } }] })).toBe(false);
+  expect(validate({ ...result, score: 80 })).toBe(false);
+  expect(validate({ ...result, assessmentVersion: 3 })).toBe(false);
+  expect(validate(generationResult), ajv.errorsText(validate.errors)).toBe(true);
+});
+
 test('контракт объявления принимает старые снимки и требует результат или ошибку по состоянию правки', () => {
   const validate = validator({ $ref: '#/components/schemas/Listing' });
   expect(validate(listingDetails())).toBe(true);

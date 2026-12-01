@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import type { TestInfo } from '@playwright/test';
 import { test as base, expect } from './login-fixture';
 import { generationResult, listing, listingDetails } from '../fixtures/listings';
 import type { GenerationResult } from '../../src/shared/api/types';
@@ -41,6 +42,7 @@ const withPhoto = (id: string, fileName: string) => ({
 });
 const kitchen = withPhoto('eab3b59f-389a-46e7-b6fc-9f760ea02b92', 'kitchen.jpg');
 const bedroom = withPhoto('fab3b59f-389a-46e7-b6fc-9f760ea02b93', 'bedroom.jpg');
+const bathroom = withPhoto('bab3b59f-389a-46e7-b6fc-9f760ea02b94', 'bathroom.jpg');
 
 const scoredResult = {
   score: 0,
@@ -77,6 +79,68 @@ test('рекомендация показывает ту же оценку, чт
   await expect(page.getByRole('list', { name: 'Рекомендованные фотографии' }).getByText('Виден общий план гостиной')).toBeVisible();
 });
 
+test('новый результат показывает оценку, советы и полный план выбранной площадки', async ({ page, openListing }) => {
+  const channelPlan = {
+    assessmentVersion: 2,
+    channels: [
+      { ...avito, score: 86, scoreReason: 'Для Авито', why: [{ plus: true, text: 'Есть цена' }, { plus: true, text: 'Есть площадь' }, { plus: false, text: 'Нет этажа' }], howToImprove: ['Добавить этаж'],
+        checklistResults: [{ rule: 'Указать этаж', passed: false }], photoIds: [room.id], photos: {
+          top: [{ photo_id: room.id, why: 'Лучший общий план' }], rest: [kitchen.id],
+          excluded: [bedroom.id],
+        } },
+      { ...cian, score: 62, scoreReason: 'Для ЦИАН', why: [{ plus: false, text: 'Нет этажа' }, { plus: true, text: 'Есть цена' }, { plus: true, text: 'Есть площадь' }], howToImprove: ['Уточнить этаж и корпус'],
+        checklistResults: [{ rule: 'Корпус указан', passed: true }], photoIds: [bedroom.id], photos: {
+          top: [{ photo_id: bedroom.id, why: 'Подходит для ЦИАН' }], rest: [], excluded: [],
+        } },
+    ],
+  };
+  await openListing({ ...listingDetails(), photos: [room, kitchen, bedroom, bathroom], result: channelPlan });
+  const section = page.getByRole('region', { name: 'Результат', exact: true });
+  const firstPanel = section.getByRole('tabpanel', { name: avito.channel.name });
+  await expect(firstPanel.getByText('86', { exact: true })).toBeVisible();
+  await expect(firstPanel.getByText('Добавить этаж')).toBeVisible();
+  await expect(firstPanel.getByText('Указать этаж')).toBeVisible();
+  await expect(firstPanel.getByText('Лучший общий план')).toBeVisible();
+  await expect(firstPanel.getByText(/1 загруженных фото нет сведений/)).toBeVisible();
+  await firstPanel.getByText(/Остальные фото по порядку/).click();
+  await expect(firstPanel.getByRole('img', { name: kitchen.fileName })).toBeVisible();
+  await firstPanel.getByText(/Не рекомендованы/).click();
+  await expect(firstPanel.getByRole('img', { name: bedroom.fileName })).toBeVisible();
+  await section.getByRole('tab', { name: cian.channel.name }).click();
+  const secondPanel = section.getByRole('tabpanel', { name: cian.channel.name });
+  await expect(secondPanel.getByText('62', { exact: true })).toBeVisible();
+  await expect(secondPanel.getByText('Уточнить этаж и корпус')).toBeVisible();
+  await expect(secondPanel.getByText('Корпус указан')).toBeVisible();
+  await expect(secondPanel.getByText('Подходит для ЦИАН')).toBeVisible();
+  await expect(secondPanel.getByText('Добавить этаж')).toHaveCount(0);
+});
+
+for (const width of [1440, 390]) {
+  test(`@visual новый план фото desktop/mobile ${width}`, async ({ page, openListing }, testInfo: TestInfo) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const analyzedRoom = { ...room, quality: 'needs_fix' as const, qualityReason: 'Снимок немного тёмный.' };
+    const plan = { assessmentVersion: 2, channels: [{ ...avito, score: 86, scoreReason: 'Для Авито',
+      why: [{ plus: true, text: 'Есть цена' }, { plus: true, text: 'Есть площадь' }, { plus: false, text: 'Нет этажа' }],
+      howToImprove: ['Добавить этаж'], checklistResults: [{ rule: 'Указать этаж', passed: false }],
+      photoIds: [room.id], photos: { top: [{ photo_id: room.id, why: 'Лучший общий план' }],
+        rest: [kitchen.id], excluded: [bedroom.id] } }] };
+    await openListing({ ...listingDetails(), photos: [analyzedRoom, kitchen, bedroom, bathroom], result: plan });
+    const panel = page.getByRole('tabpanel', { name: avito.channel.name });
+    await expect(panel.getByText('Снимок немного тёмный.')).toBeVisible();
+    await expect(panel.getByText(/1 загруженных фото нет сведений/)).toBeVisible();
+    const topItem = panel.getByRole('list', { name: 'Рекомендованные фотографии' }).getByRole('listitem');
+    await expect(topItem).toHaveAttribute('data-order', '1');
+    await panel.getByText(/Остальные фото по порядку/).click();
+    const restItem = panel.getByRole('list', { name: 'Остальные фотографии' }).getByRole('listitem');
+    await expect(restItem).toHaveAttribute('data-order', '2');
+    await panel.getByText(/Не рекомендованы/).click();
+    const excludedItem = panel.getByRole('list', { name: 'Не рекомендованные фотографии' }).getByRole('listitem');
+    await expect(excludedItem).not.toHaveAttribute('data-order');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: testInfo.outputPath(`channel-recommendations-${width}.png`), fullPage: true });
+  });
+}
+
 for (const width of [320, 390, 1440]) {
   test(`оценка и рекомендации площадок на ширине ${width} px`, async ({ page, openListing }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -112,7 +176,8 @@ test('удалённые фотографии исчезают из сохран
   const recommended = section.getByRole('list', { name: 'Рекомендованные фотографии' });
   await expect(recommended.getByRole('img')).toHaveCount(2);
   await expect(recommended.getByRole('img').first()).toHaveAccessibleName(room.fileName);
-  await expect(recommended.getByText('Видна обеденная зона')).toHaveCount(0);
+  await expect(recommended.getByText('Фото №1: превью недоступно или фото удалено.')).toBeVisible();
+  await expect(recommended.getByText('Видна обеденная зона')).toBeVisible();
   await page.getByRole('button', { name: `Удалить фотографию ${room.fileName}` }).click();
   await expect(section.getByRole('status').filter({ hasText: 'Результат устарел' })).toBeVisible();
   await expect(recommended.getByRole('img')).toHaveCount(1);
@@ -120,7 +185,9 @@ test('удалённые фотографии исчезают из сохран
   await expect(recommended.getByText('Хорошо виден размер спальни')).toBeVisible();
   await expect(section.getByRole('button', { name: 'Копировать текст' })).toBeEnabled();
   await section.getByRole('tab', { name: cian.channel.name }).click();
-  await expect(recommended).toHaveCount(0);
+  await expect(recommended.getByRole('img')).toHaveCount(0);
+  await expect(recommended.getByText('Фото №1: превью недоступно или фото удалено.')).toBeVisible();
+  await expect(recommended.getByText('Фото №2: превью недоступно или фото удалено.')).toBeVisible();
 });
 
 test('разный регистр UUID сохраняет фотографию и пояснение в рекомендациях', async ({ page, openListing }) => {
@@ -148,10 +215,12 @@ test('превью с ответом 404 исчезает из рекоменд�
   await recommended.scrollIntoViewIfNeeded();
   await expect(recommended.getByRole('img')).toHaveCount(1);
   await expect(recommended.getByRole('img')).toHaveAccessibleName(room.fileName);
-  await expect(recommended.getByText('Хорошо виден размер спальни')).toHaveCount(0);
+  await expect(recommended.getByText('Фото №3: превью недоступно или фото удалено.')).toBeVisible();
+  await expect(recommended.getByText('Хорошо виден размер спальни')).toBeVisible();
   await section.getByRole('tab', { name: telegram.channel.name }).click();
   await section.getByRole('tabpanel', { name: telegram.channel.name }).scrollIntoViewIfNeeded();
-  await expect(recommended).toHaveCount(0);
+  await expect(recommended.getByRole('img')).toHaveCount(0);
+  await expect(recommended.getByText('Фото №1: превью недоступно или фото удалено.')).toBeVisible();
 });
 
 test('новый результат повторно загружает недоступное ранее превью', async ({ page, openListing, loginServer }) => {

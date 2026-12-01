@@ -59,6 +59,8 @@ export type PhotoCorrection = { id: string; photoId: string; improvementType: Ph
 export type ListingOverview = ListingSummary & { isApartments: boolean; photos: Photo[] };
 
 export type GenerationResult = {
+  assessmentVersion?: number;
+  howToImprove?: string[];
   score?: number;
   why?: { plus: boolean; text: string }[];
   channels: ChannelResult[];
@@ -71,8 +73,15 @@ export type ChannelResult = {
   text: string;
   score: number;
   scoreReason: string;
+  why?: { plus: boolean; text: string }[];
+  howToImprove?: string[];
+  checklistResults?: { rule: string; passed: boolean }[];
   photoIds: string[];
-  photos?: { top: { photo_id: string; why: string }[] };
+  photos?: {
+    top: { photo_id: string; why: string }[];
+    rest?: string[];
+    excluded?: string[];
+  };
 };
 
 export type Listing = ListingOverview & {

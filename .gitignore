@@ -28,3 +28,9 @@ backend/bin/
 
 # Локальное хранилище фотографий при запуске без тома
 backend/photos/
+
+# Локальные резервные копии базы и фотографий
+/backups/
+
+# Python CLI test/import caches
+__pycache__/

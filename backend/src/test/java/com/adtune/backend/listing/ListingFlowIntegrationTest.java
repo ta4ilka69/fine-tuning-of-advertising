@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Полный сценарий объявлений против реальной базы: создание, список с фильтрами
  * и курсором, редактирование с оптимистичной версией, изоляция пользователей,
- * удаление. Включается переменной DB_TEST_URL, в CI пропускается.
+ * удаление. Включается переменной DB_TEST_URL; CI предоставляет отдельную тестовую БД.
  */
 @SpringBootTest(properties = "spring.datasource.url=${DB_TEST_URL}")
 @AutoConfigureMockMvc

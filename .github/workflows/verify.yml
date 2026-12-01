@@ -80,13 +80,48 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.4-alpine
+        env:
+          POSTGRES_DB: advertising
+          POSTGRES_USER: advertising
+          POSTGRES_PASSWORD: integration-tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U advertising -d advertising"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DB_URL: jdbc:postgresql://127.0.0.1:5432/advertising?stringtype=unspecified
+      DB_TEST_URL: jdbc:postgresql://127.0.0.1:5432/advertising?stringtype=unspecified
+      DB_USER: advertising
+      DB_PASSWORD: integration-tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Тесты бэкенда в Gradle-контейнере
         run: |
-          docker run --rm -u root -v "$PWD/backend:/workspace" -w /workspace gradle:8.14.3-jdk21 gradle --no-daemon test
+          docker run --rm --network host -u root \
+            -e DB_URL -e DB_TEST_URL -e DB_USER -e DB_PASSWORD \
+            -v "$PWD/backend:/workspace" -w /workspace \
+            gradle:8.14.3-jdk21 gradle --no-daemon test
+      - name: Проверить выполнение интеграционных тестов PostgreSQL
+        run: python3 backend/scripts/check-db-tests.py
+      - name: Проверить безопасную публикацию промптов
+        run: python3 -m unittest discover -s backend/src/test/python -p 'test_*.py'
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: backend-reports
+          path: |
+            backend/build/reports/tests/test/
+            backend/build/test-results/test/
+          if-no-files-found: error
+          retention-days: 14
 
   workflow:
     needs: changes
@@ -130,7 +165,8 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - run: npx playwright test --project=chromium
+      - name: Функциональные браузерные проверки
+        run: npm run test:e2e -- --project=chromium
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

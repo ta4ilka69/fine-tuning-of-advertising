@@ -13,7 +13,7 @@ spring:
       max-file-size: 16MB
       max-request-size: 17MB
   datasource:
-    # Схема создаётся SQL из infra/db при первом старте тома postgres (compose).
+    # Схемой и начальными данными управляет Flyway при старте backend.
     # stringtype=unspecified: строки уходят без типа, и PostgreSQL сам приводит их
     # к enum- и jsonb-колонкам схемы.
     url: ${DB_URL:jdbc:postgresql://db:5432/advertising?stringtype=unspecified}
@@ -22,10 +22,29 @@ spring:
     hikari:
       connection-timeout: 5000
       maximum-pool-size: 10
+  flyway:
+    default-schema: public
+    schemas: public
+    baseline-on-migrate: false
+    clean-disabled: true
+  task:
+    scheduling:
+      # Cleanup may wait for file I/O; deadline sweeps must still run.
+      pool:
+        size: 2
 
 # Каталог хранилища фотографий (в compose — том /photos).
 photo:
   dir: ${PHOTO_DIR:photos}
+  # Includes queue wait and the analysis itself; survives application restarts.
+  analysis-timeout: ${PHOTO_ANALYSIS_TIMEOUT:5m}
+  # Includes queue wait and editing; public start/apply are not enabled yet.
+  correction-timeout: ${PHOTO_CORRECTION_TIMEOUT:5m}
+  correction:
+    base-url: ${PHOTO_CORRECTION_BASE_URL:https://routerai.ru/api/v1}
+    api-key: ${PHOTO_CORRECTION_API_KEY:}
+    model: ${PHOTO_CORRECTION_MODEL:}
+    request-timeout: ${PHOTO_CORRECTION_REQUEST_TIMEOUT:120s}
 
 adtune:
   # false — фоновые AI-задачи выполняются в потоке запроса (для тестов).

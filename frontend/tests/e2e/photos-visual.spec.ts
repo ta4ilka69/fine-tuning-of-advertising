@@ -1,6 +1,80 @@
 import { fileURLToPath } from 'node:url';
+import type { BrowserContext, Page } from '@playwright/test';
 import { test, expect } from './login-fixture';
+import { startSessionServer } from './session-server';
 import { listingDetails } from '../fixtures/listings';
+
+async function photoQualityScenario(page: Page, context: BrowserContext, loginServer: Awaited<ReturnType<typeof startSessionServer>>, width: number, capture: boolean) {
+  const detail = listingDetails();
+  const original = detail.photos[0]!;
+  const photos = [
+    { fileName: 'Гостиная.jpg', quality: 'good', qualityReason: 'Комната хорошо освещена, видна планировка.' },
+    { fileName: 'Кухня.jpg', quality: 'needs_fix', qualityReason: 'Переснимите комнату днём. Откройте шторы и снимайте из угла, чтобы в кадр вошло больше пространства.' },
+    { fileName: 'Спальня.jpg', quality: 'unfit', qualityReason: 'Снимок размыт, детали объекта неразличимы.' },
+    { fileName: 'Прихожая.jpg', quality: null, qualityReason: null },
+  ].map((assessment, index) => {
+    const id = original.id.slice(0, -1) + (index + 1);
+    return { ...original, ...assessment, id,
+      contentUrl: original.contentUrl.replace(original.id, id),
+      thumbnailUrl: original.thumbnailUrl.replace(original.id, id) };
+  });
+  const [livingRoom, kitchen] = photos;
+  const channel = detail.result!.channels[0]!;
+  loginServer.controls.detail = { ...detail, photos, result: { channels: [{
+    ...channel,
+    photoIds: [livingRoom!.id, kitchen!.id],
+    photos: { top: [{ photo_id: livingRoom!.id, why: 'Видна зона отдыха' }] },
+  }] } };
+  await context.addCookies([{ name: 'session', value: 'test-session', url: `${loginServer.url}/api/v1` }]);
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto(`${loginServer.url}/app/listings/${detail.id}`);
+  await expect(page.getByRole('button', { name: /Меню пользователя/ })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.mouse.move(width - 1, 0);
+
+  const uploaded = page.getByRole('list', { name: 'Загруженные фотографии', exact: true });
+  await expect(uploaded.getByRole('listitem')).toHaveCount(4);
+  for (const [index, photo] of photos.entries()) {
+    const item = uploaded.getByRole('listitem').nth(index);
+    await expect(item.getByText(photo.fileName, { exact: true })).toBeVisible();
+    if (photo.quality === 'good') {
+      await expect(item.getByText('Хорошее фото', { exact: true })).toBeVisible();
+      await expect(item.getByText(photo.qualityReason!, { exact: true })).toBeVisible();
+    } else if (photo.quality === 'needs_fix') {
+      await expect(item.getByText('Можно улучшить', { exact: true })).toBeVisible();
+      await expect(item.getByText(photo.qualityReason!, { exact: true })).toBeVisible();
+    } else if (photo.quality === 'unfit') {
+      await expect(item.getByText('Не подходит', { exact: true })).toBeVisible();
+      await expect(item.getByText(photo.qualityReason!, { exact: true })).toBeVisible();
+    }
+  }
+
+  const recommended = page.getByRole('list', { name: 'Рекомендованные фотографии', exact: true });
+  await expect(recommended.getByRole('listitem')).toHaveCount(2);
+  for (const [index, photo] of [livingRoom!, kitchen!].entries()) {
+    const item = recommended.getByRole('listitem').nth(index);
+    await expect(item).toHaveAttribute('data-order', String(index + 1));
+    await expect(item.getByRole('img', { name: photo.fileName })).toBeVisible();
+    await expect(item.getByText(photo.quality === 'good' ? 'Хорошее фото' : 'Можно улучшить', { exact: true })).toBeVisible();
+    await expect(item.getByText(photo.qualityReason!, { exact: true })).toBeVisible();
+    await expect.poll(() => item.locator('img').evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  }
+  await expect(recommended.getByText('Видна зона отдыха', { exact: true })).toBeVisible();
+
+  await expect(page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).resolves.toBe(true);
+  for (const [name, filename] of [
+    ['Загруженные фотографии', 'photos-quality'],
+    ['Рекомендованные фотографии', 'photos-quality-recommendations'],
+  ] as const) {
+    const list = page.getByRole('list', { name, exact: true });
+    await list.scrollIntoViewIfNeeded();
+    await expect.poll(() => list.locator('img').evaluateAll((images) =>
+      images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0))).toBe(true);
+    if (capture) {
+      await expect(list).toHaveScreenshot(`${filename}-${width}.png`);
+    }
+  }
+}
 
 test.describe.configure({ retries: 0 });
 for (const state of ['empty', 'desktop', 'mobile', 'narrow', 'processing', 'failed', 'limit', 'errors'] as const) {
@@ -38,42 +112,10 @@ for (const state of ['empty', 'desktop', 'mobile', 'narrow', 'processing', 'fail
 }
 
 for (const width of [320, 1440]) {
-  test(`оценки фотографий на ширине ${width} px @visual`, async ({ page, context, loginServer }) => {
-    const detail = listingDetails();
-    const original = detail.photos[0]!;
-    const photos = [
-      { fileName: 'Гостиная.jpg', quality: 'good', qualityReason: 'Комната хорошо освещена, видна планировка.' },
-      { fileName: 'Кухня.jpg', quality: 'needs_fix', qualityReason: 'Переснимите комнату днём. Откройте шторы и снимайте из угла, чтобы в кадр вошло больше пространства.' },
-      { fileName: 'Спальня.jpg', quality: 'unfit', qualityReason: 'Снимок размыт, детали объекта неразличимы.' },
-      { fileName: 'Прихожая.jpg', quality: null, qualityReason: null },
-    ].map((assessment, index) => {
-      const id = original.id.slice(0, -1) + (index + 1);
-      return { ...original, ...assessment, id,
-        contentUrl: original.contentUrl.replace(original.id, id),
-        thumbnailUrl: original.thumbnailUrl.replace(original.id, id) };
-    });
-    const [livingRoom, kitchen] = photos;
-    const channel = detail.result!.channels[0]!;
-    loginServer.controls.detail = { ...detail, photos, result: { channels: [{
-      ...channel,
-      photoIds: [livingRoom!.id, kitchen!.id],
-      photos: { top: [{ photo_id: livingRoom!.id, why: 'Видна зона отдыха' }] },
-    }] } };
-    await context.addCookies([{ name: 'session', value: 'test-session', url: `${loginServer.url}/api/v1` }]);
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(`${loginServer.url}/app/listings/${detail.id}`);
-    await expect(page.getByRole('button', { name: /Меню пользователя/ })).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    await page.mouse.move(width - 1, 0);
-    for (const [name, filename] of [
-      ['Загруженные фотографии', 'photos-quality'],
-      ['Рекомендованные фотографии', 'photos-quality-recommendations'],
-    ] as const) {
-      const list = page.getByRole('list', { name, exact: true });
-      await list.scrollIntoViewIfNeeded();
-      await expect.poll(() => list.locator('img').evaluateAll((images) =>
-        images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0))).toBe(true);
-      await expect(list).toHaveScreenshot(`${filename}-${width}.png`);
-    }
+  test(`оценки и порядок фотографий работают на ширине ${width} px`, async ({ page, context, loginServer }) => {
+    await photoQualityScenario(page, context, loginServer, width, false);
+  });
+  test(`эталон оценок фотографий на ширине ${width} px @visual`, async ({ page, context, loginServer }) => {
+    await photoQualityScenario(page, context, loginServer, width, true);
   });
 }

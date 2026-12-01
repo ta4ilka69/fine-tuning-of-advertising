@@ -29,7 +29,8 @@ const frontendWorkflows = new Set([
 
 export function selectChecks(files: string[]): Checks {
   const frontend = files.some((file) => file.startsWith('frontend/') || frontendWorkflows.has(file) || file.startsWith('.github/actions/'));
-  const backend = files.some((file) => file.startsWith('backend/'));
+  const backend = files.some((file) => file.startsWith('backend/') || file.startsWith('infra/db/')
+    || file === '.github/workflows/verify.yml' || file.startsWith('.github/actions/'));
   const infra = files.some((file) => file.startsWith('infra/'));
   return {
     frontend,

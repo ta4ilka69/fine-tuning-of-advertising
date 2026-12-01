@@ -36,7 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Полный цикл генерации с подменённой моделью (реальный OpenAI не зовётся):
  * загрузка фото с анализом → валидация → запуск → результат в формате фронта.
- * Включается переменной DB_TEST_URL, в CI пропускается.
+ * Включается переменной DB_TEST_URL; CI предоставляет отдельную тестовую БД.
  */
 @SpringBootTest(properties = {
     "spring.datasource.url=${DB_TEST_URL}",
@@ -55,6 +55,9 @@ class GenerationFlowIntegrationTest {
 
   @Autowired
   private com.adtune.backend.db.ChannelRepository channelsRepo;
+
+  @Autowired
+  private com.adtune.backend.db.ChannelVersionRepository channelVersionsRepo;
 
   @MockitoBean
   private AdGenerationClient adGenerationClient;
@@ -136,7 +139,12 @@ class GenerationFlowIntegrationTest {
         List.of(new AdGenerationResult.ChannelOutcome(
             channelVersionOf("Авито"), List.of("Двушка 54 м² у метро", "Второй вариант"),
             "Продаётся двухкомнатная квартира…",
-            List.of(true, true),
+            82,
+            List.of(new AdGenerationResult.Reason(true, "Указана площадь"),
+                new AdGenerationResult.Reason(true, "Есть цена"),
+                new AdGenerationResult.Reason(false, "Не указан этаж")),
+            List.of("Добавьте этаж"),
+            java.util.Collections.nCopies(checklistCountOf("Авито"), true),
             new AdGenerationResult.PhotoPlan(
                 List.of(new AdGenerationResult.TopPhoto(photoId.get(), "Светлая комната")),
                 List.of(), List.of())))));
@@ -249,6 +257,12 @@ class GenerationFlowIntegrationTest {
   /** Идентификатор текущей версии площадки (сиды из infra/db). */
   private String channelVersionOf(String name) {
     return channelsRepo.findByName(name).orElseThrow().getCurrentVersionId().toString();
+  }
+
+  private int checklistCountOf(String name) {
+    var channel = channelsRepo.findByName(name).orElseThrow();
+    return channelVersionsRepo.findById(channel.getCurrentVersionId()).orElseThrow()
+        .getChecklist().size();
   }
 
   private String startBody(int version) {

@@ -55,6 +55,15 @@ class PhotoFlowIntegrationTest {
   @org.springframework.test.context.bean.override.mockito.MockitoBean
   private com.adtune.backend.ai.PhotoAnalysisClient analysisClient;
 
+  @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+  private PhotoStorage storage;
+
+  @Autowired
+  private com.adtune.backend.db.PhotoRepository photoRepository;
+
+  @Autowired
+  private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
   private String cookie;
 
   private String register() throws Exception {
@@ -91,6 +100,34 @@ class PhotoFlowIntegrationTest {
   }
 
   @Test
+  void synchronousUncommittedUploadCanFinishWithoutHoldingTransactionDuringIo() throws Exception {
+    org.mockito.Mockito.doAnswer(call -> {
+      org.assertj.core.api.Assertions.assertThat(
+          org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+          .isFalse();
+      return call.callRealMethod();
+    }).when(storage).load(org.mockito.ArgumentMatchers.anyString());
+    org.mockito.Mockito.when(analysisClient.analyze(org.mockito.ArgumentMatchers.any(),
+        org.mockito.ArgumentMatchers.anyString())).thenAnswer(call -> {
+          org.assertj.core.api.Assertions.assertThat(
+              org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+              .isFalse();
+          return new com.adtune.backend.ai.PhotoAnalysisClient.PhotoAnalysis(
+              3, "Чётко", "Кухня", "Кухня с окном", java.util.List.of());
+        });
+    String session = register();
+    String listingId = createListing(session);
+
+    mockMvc.perform(multipart("/v1/listings/{id}/photos", listingId)
+            .file(new MockMultipartFile("file", "sync.png", "image/png", PNG))
+            .param("expectedVersion", "1")
+            .cookie(new Cookie("session", session)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.photo.status").value("ready"))
+        .andExpect(jsonPath("$.photo.description").value("Кухня с окном"));
+  }
+
+  @Test
   void uploadContentThumbnailRemove() throws Exception {
     String cookie = register();
     String listingId = createListing(cookie);
@@ -113,6 +150,8 @@ class PhotoFlowIntegrationTest {
         .andExpect(jsonPath("$.photo.improvementLabel").value("почистить кадр"))
         .andExpect(jsonPath("$.photo.editInstruction")
             .value("Убрать пустую бутылку на журнальном столике"))
+        .andExpect(jsonPath("$.photoCorrection").doesNotExist())
+        .andExpect(jsonPath("$.photoCorrectionRevision").doesNotExist())
         .andReturn();
     String photoJson = uploaded.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
     String photoId = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
@@ -121,6 +160,8 @@ class PhotoFlowIntegrationTest {
     // Фото появляется в карточке объявления.
     mockMvc.perform(get("/v1/listings/{id}", listingId).cookie(new Cookie("session", cookie)))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.photoCorrection").doesNotExist())
+        .andExpect(jsonPath("$.photoCorrectionRevision").doesNotExist())
         .andExpect(jsonPath("$.photos.length()").value(1))
         .andExpect(jsonPath("$.photos[0].status").value("ready"))
         .andExpect(jsonPath("$.photos[0].quality").value("good"))
@@ -171,5 +212,74 @@ class PhotoFlowIntegrationTest {
         .andExpect(jsonPath("$.version").value(3));
     mockMvc.perform(get("/v1/listings/{id}", listingId).cookie(new Cookie("session", cookie)))
         .andExpect(jsonPath("$.photos.length()").value(0));
+  }
+
+  @Test
+  void activePhotoOrderSurvivesMiddleDeletionAndNextUploadAppends() throws Exception {
+    String session = register();
+    String listingId = createListing(session);
+    String first = uploadPhoto(session, listingId, "first.png", 1);
+    String second = uploadPhoto(session, listingId, "second.png", 2);
+    String third = uploadPhoto(session, listingId, "third.png", 3);
+    var listing = java.util.UUID.fromString(listingId);
+
+    org.assertj.core.api.Assertions.assertThat(photoRepository.findByListingIdOrderByIdAsc(listing)
+        .stream().map(com.adtune.backend.db.Photo::getId).toList())
+        .containsExactly(java.util.UUID.fromString(first), java.util.UUID.fromString(second),
+            java.util.UUID.fromString(third));
+    mockMvc.perform(delete("/v1/listings/{lid}/photos/{pid}", listingId, second)
+            .cookie(new Cookie("session", session)).param("expectedVersion", "4"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.version").value(5));
+
+    String fourth = uploadPhoto(session, listingId, "fourth.png", 5);
+    var active = photoRepository.findByListingIdOrderByIdAsc(listing);
+    org.assertj.core.api.Assertions.assertThat(active.stream().map(com.adtune.backend.db.Photo::getId).toList())
+        .containsExactly(java.util.UUID.fromString(first), java.util.UUID.fromString(third),
+            java.util.UUID.fromString(fourth));
+    org.assertj.core.api.Assertions.assertThat(active.stream()
+        .map(com.adtune.backend.db.Photo::getSortOrder).toList()).containsExactly(0, 2, 3);
+    org.assertj.core.api.Assertions.assertThat(photoRepository.countByListingId(listing)).isEqualTo(3);
+  }
+
+  @Test
+  void archivedPhotoChainStaysOutOfActiveListAndOriginalContentRemainsReadable() throws Exception {
+    String session = register();
+    String listingId = createListing(session);
+    String first = uploadPhoto(session, listingId, "archive-first.png", 1);
+    String second = uploadPhoto(session, listingId, "archive-second.png", 2);
+    String third = uploadPhoto(session, listingId, "archive-third.png", 3);
+    jdbc.update("UPDATE photo SET archive_for_id = ? WHERE id = ?",
+        java.util.UUID.fromString(second), java.util.UUID.fromString(first));
+    jdbc.update("UPDATE photo SET archive_for_id = ? WHERE id = ?",
+        java.util.UUID.fromString(third), java.util.UUID.fromString(second));
+
+    var listing = java.util.UUID.fromString(listingId);
+    org.assertj.core.api.Assertions.assertThat(photoRepository.findByListingIdOrderByIdAsc(listing))
+        .extracting(com.adtune.backend.db.Photo::getId).containsExactly(java.util.UUID.fromString(third));
+    org.assertj.core.api.Assertions.assertThat(photoRepository.countByListingId(listing)).isEqualTo(1);
+    mockMvc.perform(get("/v1/listings/{lid}/photos/{pid}/content", listingId, first)
+            .cookie(new Cookie("session", session)))
+        .andExpect(status().isOk())
+        .andExpect(content().bytes(PNG));
+    mockMvc.perform(get("/v1/listings/{lid}/photos/{pid}/content", listingId, second)
+            .cookie(new Cookie("session", session)))
+        .andExpect(status().isOk())
+        .andExpect(content().bytes(PNG));
+  }
+
+  private String uploadPhoto(String session, String listingId, String filename, int version)
+      throws Exception {
+    MvcResult uploaded = mockMvc.perform(multipart("/v1/listings/{id}/photos", listingId)
+            .file(new MockMultipartFile("file", filename, "image/png", PNG))
+            .param("expectedVersion", String.valueOf(version))
+            .cookie(new Cookie("session", session)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.photoCorrection").doesNotExist())
+        .andExpect(jsonPath("$.photoCorrectionRevision").doesNotExist())
+        .andReturn();
+    return com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+        .readTree(uploaded.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+        .path("photo").path("id").asText();
   }
 }

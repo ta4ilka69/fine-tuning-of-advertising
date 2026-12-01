@@ -67,9 +67,10 @@ test('запуск и отказ используют общий API-клиен�
 });
 
 test('применение проверяет версию, замену слота и сохранение предыдущей генерации', async () => {
-  const corrected = { ...sourcePhoto, id: correctedPhotoId,
-    contentUrl: sourcePhoto.contentUrl.replace(sourcePhoto.id, correctedPhotoId),
-    thumbnailUrl: sourcePhoto.thumbnailUrl.replace(sourcePhoto.id, correctedPhotoId) };
+  const corrected = { ...sourcePhoto, id: correctedPhotoId, status: 'processing' as const,
+    contentUrl: null, thumbnailUrl: null, quality: null, qualityReason: null,
+    qualityLabel: null, scene: null, description: null, improvementType: null,
+    improvementLabel: null, editInstruction: null };
   const applied = { ...raw, version: 3, photos: [corrected], status: 'draft', photoCorrectionRevision: 2 };
   const fetch = vi.fn().mockResolvedValueOnce(json(applied, 200))
     .mockResolvedValueOnce(json({ ...applied, version: 2 }, 200))

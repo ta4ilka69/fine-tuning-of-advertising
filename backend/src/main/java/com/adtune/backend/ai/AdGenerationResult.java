@@ -1,16 +1,18 @@
 package com.adtune.backend.ai;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import java.util.List;
 
 /**
- * Результат генерации — то, что показывается на экране «Результат генерации»
- * и хранится в {@code listing.result}. Имена полей на JSON-представлении
- * соответствуют модели данных проекта (snake_case).
+ * Ответ генерации. Модель возвращает материалы и самостоятельную оценку
+ * внутри каждого результата площадки. Старые корневые поля оценки сохранены
+ * только для совместимости с Java-конструкторами; при чтении модельного JSON
+ * они не выводятся из оценок площадок.
  *
- * @param score        общая оценка привлекательности 0–100
- * @param why          причины оценки: плюс/минус и текст; всего не менее трёх
- * @param howToImprove рекомендации, как повысить оценку
+ * @param score        устаревшее корневое поле; не используется для оценки площадок
+ * @param why          устаревшие корневые причины; не используются для оценки площадок
+ * @param howToImprove устаревшие корневые советы; не используются для оценки площадок
  * @param channels     результаты по каждой выбранной площадке
  */
 public record AdGenerationResult(
@@ -25,8 +27,15 @@ public record AdGenerationResult(
     channels = channels == null ? List.of() : List.copyOf(channels);
   }
 
-  /** Одна причина оценки: сильная (plus) или слабая сторона объявления. */
-  public record Reason(boolean plus, String text) {
+  /** Model responses contain only per-channel results; never synthesize legacy globals. */
+  @JsonCreator
+  public static AdGenerationResult fromChannels(
+      @JsonProperty("channels") List<ChannelOutcome> channels) {
+    return new AdGenerationResult(0, List.of(), List.of(), channels);
+  }
+
+  /** Одна причина оценки площадки: сильная (plus=true) или слабая сторона. */
+  public record Reason(Boolean plus, String text) {
   }
 
   /**
@@ -35,6 +44,9 @@ public record AdGenerationResult(
    * @param channelId площадка, к которой относится результат
    * @param titles    варианты заголовка
    * @param text      текст объявления
+   * @param score     независимая оценка площадки от 0 до 100
+   * @param why       причины именно этой оценки; не менее трёх
+   * @param howToImprove практичные советы для этой площадки
    * @param checklist отметки чек-листа по правилам площадки, в том же порядке
    * @param photos    рекомендованный порядок фотографий
    */
@@ -42,12 +54,23 @@ public record AdGenerationResult(
       @JsonProperty("channel_id") String channelId,
       List<String> titles,
       String text,
+      Integer score,
+      List<Reason> why,
+      @JsonProperty("how_to_improve") List<String> howToImprove,
       List<Boolean> checklist,
       PhotoPlan photos) {
 
     public ChannelOutcome {
       titles = titles == null ? List.of() : List.copyOf(titles);
+      why = why == null ? List.of() : List.copyOf(why);
+      howToImprove = howToImprove == null ? List.of() : List.copyOf(howToImprove);
       checklist = checklist == null ? List.of() : List.copyOf(checklist);
+    }
+
+    /** Compatibility constructor for non-parser fixtures; strict model mapping rejects empty assessment. */
+    public ChannelOutcome(String channelId, List<String> titles, String text,
+        List<Boolean> checklist, PhotoPlan photos) {
+      this(channelId, titles, text, null, List.of(), List.of(), checklist, photos);
     }
   }
 

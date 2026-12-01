@@ -5,6 +5,7 @@ const onGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 
 export default defineConfig({
   testDir: './tests/e2e',
+  testIgnore: ['**/photo-correction-live.spec.ts'],
   globalSetup: ['./tests/e2e/global-setup.ts', './tests/e2e/build-ui-fixture.ts'],
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
