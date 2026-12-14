@@ -54,10 +54,12 @@ async function photoQualityScenario(page: Page, context: BrowserContext, loginSe
   for (const [index, photo] of [livingRoom!, kitchen!].entries()) {
     const item = recommended.getByRole('listitem').nth(index);
     await expect(item).toHaveAttribute('data-order', String(index + 1));
-    await expect(item.getByRole('img', { name: photo.fileName })).toBeVisible();
+    const preview = item.getByRole('img', { name: photo.fileName });
+    await expect(preview).toBeVisible();
+    await preview.scrollIntoViewIfNeeded();
     await expect(item.getByText(photo.quality === 'good' ? 'Хорошее фото' : 'Можно улучшить', { exact: true })).toBeVisible();
     await expect(item.getByText(photo.qualityReason!, { exact: true })).toBeVisible();
-    await expect.poll(() => item.locator('img').evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => preview.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   }
   await expect(recommended.getByText('Видна зона отдыха', { exact: true })).toBeVisible();
 
