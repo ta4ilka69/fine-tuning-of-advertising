@@ -5,8 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/browsers.yml'
-      - 'frontend/package.json'
-      - 'frontend/playwright.config.ts'
+      - 'frontend/**'
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
